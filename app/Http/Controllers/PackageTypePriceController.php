@@ -61,16 +61,31 @@ class PackageTypePriceController extends Controller
             'date' => $dateYmd,
         ], $resolved);
 
+        $payload['is_readonly'] = false;
+
         if (!empty($data['type'])) {
             $fieldMap = [
-                'purchase' => ['price' => 'purchase_unit_price', 'rule' => 'purchase_rule_id'],
-                'selling' => ['price' => 'selling_unit_price', 'rule' => 'selling_rule_id'],
-                'production' => ['price' => 'production_unit_price', 'rule' => 'production_rule_id'],
+                'purchase' => [
+                    'price' => 'purchase_unit_price',
+                    'rule' => 'purchase_rule_id',
+                    'readonly' => 'purchase_is_readonly',
+                ],
+                'selling' => [
+                    'price' => 'selling_unit_price',
+                    'rule' => 'selling_rule_id',
+                    'readonly' => 'selling_is_readonly',
+                ],
+                'production' => [
+                    'price' => 'production_unit_price',
+                    'rule' => 'production_rule_id',
+                    'readonly' => 'production_is_readonly',
+                ],
             ];
             $mapping = $fieldMap[$data['type']];
             $payload['type'] = $data['type'];
             $payload['resolved_unit_price'] = $resolved[$mapping['price']];
             $payload['resolved_rule_id'] = $resolved[$mapping['rule']];
+            $payload['is_readonly'] = (bool) $resolved[$mapping['readonly']];
         }
 
         return response()->json($payload, 200);
@@ -90,6 +105,7 @@ class PackageTypePriceController extends Controller
             'purchase_unit_price' => 'nullable|numeric|min:0',
             'selling_unit_price' => 'nullable|numeric|min:0',
             'production_unit_price' => 'nullable|numeric|min:0',
+            'is_readonly' => 'sometimes|boolean',
             'notes' => 'nullable|string|max:500',
         ]);
 
@@ -119,6 +135,7 @@ class PackageTypePriceController extends Controller
             'purchase_unit_price' => $purchase,
             'selling_unit_price' => $selling,
             'production_unit_price' => $production,
+            'is_readonly' => (bool) ($data['is_readonly'] ?? false),
             'notes' => $data['notes'] ?? null,
         ];
 
@@ -163,6 +180,7 @@ class PackageTypePriceController extends Controller
             'purchase_unit_price' => 'nullable|numeric|min:0',
             'selling_unit_price' => 'nullable|numeric|min:0',
             'production_unit_price' => 'nullable|numeric|min:0',
+            'is_readonly' => 'sometimes|boolean',
             'notes' => 'nullable|string|max:500',
         ]);
 
@@ -201,6 +219,9 @@ class PackageTypePriceController extends Controller
             'purchase_unit_price' => $purchase,
             'selling_unit_price' => $selling,
             'production_unit_price' => $production,
+            'is_readonly' => array_key_exists('is_readonly', $data)
+                ? (bool) $data['is_readonly']
+                : (bool) $packageTypePrice->is_readonly,
         ];
 
         if (array_key_exists('notes', $data)) {
@@ -320,6 +341,7 @@ class PackageTypePriceController extends Controller
             'purchase_unit_price' => $rule->purchase_unit_price !== null ? (float) $rule->purchase_unit_price : null,
             'selling_unit_price' => $rule->selling_unit_price !== null ? (float) $rule->selling_unit_price : null,
             'production_unit_price' => $rule->production_unit_price !== null ? (float) $rule->production_unit_price : null,
+            'is_readonly' => (bool) $rule->is_readonly,
             'recalculated_productions_count' => (int) ($recalculation['productions_count'] ?? 0),
         ];
     }

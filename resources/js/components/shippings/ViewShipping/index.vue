@@ -530,7 +530,7 @@
                   <template #activator="{ props: lockTip }">
                     <v-icon v-bind="lockTip" size="13" color="#4643a0">mdi-lock-outline</v-icon>
                   </template>
-                  <span>{{ $t('fish_price_readonly_locked_hint') }}</span>
+                  <span>{{ String(item.stockable_type || '').includes('PackageType') ? $t('pkg_price_readonly_locked_hint') : $t('fish_price_readonly_locked_hint') }}</span>
                 </v-tooltip>
               </template>
             </div>
@@ -864,7 +864,7 @@ export default {
           'selling_unit_price',
           hasEntered ? Number(item.unit_price) : null
         );
-        return res ? { ...res, is_readonly: false } : null;
+        return res ? { ...res, is_readonly: Boolean(res.is_readonly ?? res.rule?.is_readonly) } : null;
       }
       if (isFish && this.fishTypeStore?.pricesLoaded && typeof this.fishTypeStore?.checkPriceMismatch === 'function') {
         const res = this.fishTypeStore.checkPriceMismatch(

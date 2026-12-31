@@ -4,14 +4,23 @@ namespace App\Services;
 
 use App\Models\Charge;
 use App\Models\FishTypePrice;
+use App\Models\PackageType;
 use App\Models\PackageTypePrice;
 use App\Models\Shipping;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 class PackagePriceService
 {
+    /**
+     * Determine whether a detail row represents a PackageType article.
+     */
+    public static function isPackageTypeDetail(?string $stockableType, $stockableId): bool
+    {
+        return str_contains((string) $stockableType, 'PackageType') && (int) $stockableId > 0;
+    }
     public static function resolveRule(
         int $packageTypeId,
         ?string $dateYmd,
@@ -46,7 +55,10 @@ class PackagePriceService
      *     production_unit_price: ?float,
      *     purchase_rule_id: ?int,
      *     selling_rule_id: ?int,
-     *     production_rule_id: ?int
+     *     production_rule_id: ?int,
+     *     purchase_is_readonly: bool,
+     *     selling_is_readonly: bool,
+     *     production_is_readonly: bool
      * }
      */
     public static function resolveAllForPackageAndDate(
@@ -88,6 +100,9 @@ class PackagePriceService
             'purchase_rule_id' => $purchaseRule ? (int) $purchaseRule->id : null,
             'selling_rule_id' => $sellingRule ? (int) $sellingRule->id : null,
             'production_rule_id' => $productionRule ? (int) $productionRule->id : null,
+            'purchase_is_readonly' => $purchaseRule ? (bool) $purchaseRule->is_readonly : false,
+            'selling_is_readonly' => $sellingRule ? (bool) $sellingRule->is_readonly : false,
+            'production_is_readonly' => $productionRule ? (bool) $productionRule->is_readonly : false,
         ];
     }
 
@@ -100,7 +115,9 @@ class PackagePriceService
      *     price_mismatch: bool,
      *     price_difference: ?float,
      *     price_mismatch_direction: ?string,
-     *     price_rule_id: ?int
+     *     price_rule_id: ?int,
+     *     price_rule_source: ?string,
+     *     price_rule_is_readonly: bool
      * }
      */
     public static function evaluateDetailPrice(
@@ -117,9 +134,11 @@ class PackagePriceService
             'price_difference' => null,
             'price_mismatch_direction' => null,
             'price_rule_id' => null,
+            'price_rule_source' => null,
+            'price_rule_is_readonly' => false,
         ];
 
-        if (!str_contains((string) $stockableType, 'PackageType') || (int) $stockableId <= 0) {
+        if (!self::isPackageTypeDetail($stockableType, $stockableId)) {
             return $empty;
         }
 
@@ -151,6 +170,8 @@ class PackagePriceService
             'price_difference' => $diff,
             'price_mismatch_direction' => $direction,
             'price_rule_id' => (int) $rule->id,
+            'price_rule_source' => 'package',
+            'price_rule_is_readonly' => (bool) $rule->is_readonly,
         ];
     }
 
@@ -196,7 +217,7 @@ class PackagePriceService
                 $stockableType = $detail->stockable_type !== null ? (string) $detail->stockable_type : null;
                 $stockableId = $detail->stockable_id !== null ? (int) $detail->stockable_id : null;
 
-                if (str_contains((string) $stockableType, 'PackageType') && (int) $stockableId > 0) {
+                if (self::isPackageTypeDetail($stockableType, $stockableId)) {
                     $check = self::evaluateDetailPrice(
                         $stockableType,
                         $stockableId,
@@ -205,8 +226,6 @@ class PackagePriceService
                         'purchase_unit_price',
                         $pkgRuleSet
                     );
-                    $check['price_rule_source'] = $check['expected_unit_price'] !== null ? 'package' : null;
-                    $check['price_rule_is_readonly'] = false;
 
                     if ($check['price_mismatch']) {
                         $pkgMismatchCount++;
@@ -285,7 +304,7 @@ class PackagePriceService
                 $stockableType = $detail->stockable_type !== null ? (string) $detail->stockable_type : null;
                 $stockableId = $detail->stockable_id !== null ? (int) $detail->stockable_id : null;
 
-                if (str_contains((string) $stockableType, 'PackageType') && (int) $stockableId > 0) {
+                if (self::isPackageTypeDetail($stockableType, $stockableId)) {
                     $check = self::evaluateDetailPrice(
                         $stockableType,
                         $stockableId,
@@ -294,8 +313,6 @@ class PackagePriceService
                         'selling_unit_price',
                         $pkgRuleSet
                     );
-                    $check['price_rule_source'] = $check['expected_unit_price'] !== null ? 'package' : null;
-                    $check['price_rule_is_readonly'] = false;
 
                     if ($check['price_mismatch']) {
                         $pkgMismatchCount++;
@@ -330,6 +347,150 @@ class PackagePriceService
                 $fishMismatchCount
             );
         }
+    }
+
+    /**
+     * Snapshot a multiset count map of existing active PackageType lines ("{pkgTypeId}:{price2dp}" => count)
+     * ONLY for lines whose active rule ID for $priceField did NOT change between $oldDateYmd and $newDateYmd.
+     * This grandfathers untouched legacy lines when editing unrelated fields on a record while still
+     * enforcing readonly rules if a record's date moves into a different active rule.
+     *
+     * @param  iterable<int, mixed>  $existingDetails
+     * @return array<string, int>
+     */
+    public static function buildGrandfatheredPackagePriceMultiset(
+        iterable $existingDetails,
+        string $priceField,
+        \DateTimeInterface|string|null $oldDateYmd,
+        \DateTimeInterface|string|null $newDateYmd,
+        ?Collection $rules = null
+    ): array {
+        $ruleSet = $rules ?? PackageTypePrice::getAllRulesCached();
+        $oldDate = self::normalizeDate($oldDateYmd);
+        $newDate = self::normalizeDate($newDateYmd);
+        $multiset = [];
+
+        foreach ($existingDetails as $detail) {
+            $deletedAt = is_array($detail) ? ($detail['deleted_at'] ?? null) : ($detail->deleted_at ?? null);
+            if ($deletedAt !== null) {
+                continue;
+            }
+
+            $stockableType = is_array($detail) ? ($detail['stockable_type'] ?? null) : ($detail->stockable_type ?? null);
+            $stockableId = is_array($detail) ? ($detail['stockable_id'] ?? null) : ($detail->stockable_id ?? null);
+            if (!self::isPackageTypeDetail($stockableType !== null ? (string) $stockableType : null, $stockableId)) {
+                continue;
+            }
+
+            $unitPrice = is_array($detail) ? ($detail['unit_price'] ?? null) : ($detail->unit_price ?? null);
+            if ($unitPrice === null || $unitPrice === '' || !is_numeric($unitPrice)) {
+                continue;
+            }
+
+            $packageTypeId = (int) $stockableId;
+            $oldRule = self::resolveRule($packageTypeId, $oldDate, $priceField, $ruleSet);
+            $newRule = self::resolveRule($packageTypeId, $newDate, $priceField, $ruleSet);
+
+            $oldRuleId = $oldRule !== null ? (int) $oldRule->id : null;
+            $newRuleId = $newRule !== null ? (int) $newRule->id : null;
+
+            if ($oldRuleId === $newRuleId) {
+                $key = self::makeGrandfatherKey($packageTypeId, (float) $unitPrice);
+                $multiset[$key] = ($multiset[$key] ?? 0) + 1;
+            }
+        }
+
+        return $multiset;
+    }
+
+    /**
+     * Strictly enforce configured readonly (`is_readonly = true`) PackageTypePrice rules on submitted detail lines.
+     * Throws ValidationException (HTTP 422) on any violating PackageType line not covered by $grandfatheredMultiset.
+     *
+     * @param  array<int|string, mixed>  $details
+     * @param  array<string, int>  $grandfatheredMultiset
+     *
+     * @throws ValidationException
+     */
+    public static function assertReadonlyPackagePrices(
+        array $details,
+        string $priceField,
+        \DateTimeInterface|string|null $recordDate,
+        array $grandfatheredMultiset = [],
+        ?Collection $rules = null,
+        string $errorPrefix = 'details'
+    ): void {
+        if (empty($details)) {
+            return;
+        }
+
+        $ruleSet = $rules ?? PackageTypePrice::getAllRulesCached();
+        if ($ruleSet->isEmpty()) {
+            return;
+        }
+
+        $dateStr = self::normalizeDate($recordDate);
+        $remainingGrandfathered = $grandfatheredMultiset;
+        $errors = [];
+        $packageNamesCache = [];
+
+        foreach ($details as $idx => $detail) {
+            $stockableType = is_array($detail) ? ($detail['stockable_type'] ?? null) : ($detail->stockable_type ?? null);
+            $stockableId = is_array($detail) ? ($detail['stockable_id'] ?? null) : ($detail->stockable_id ?? null);
+
+            if (!self::isPackageTypeDetail($stockableType !== null ? (string) $stockableType : null, $stockableId)) {
+                continue;
+            }
+
+            $packageTypeId = (int) $stockableId;
+            $rule = self::resolveRule($packageTypeId, $dateStr, $priceField, $ruleSet);
+
+            if ($rule === null || !$rule->is_readonly || $rule->{$priceField} === null) {
+                continue;
+            }
+
+            $expected = (float) $rule->{$priceField};
+            $submittedRaw = is_array($detail) ? ($detail['unit_price'] ?? null) : ($detail->unit_price ?? null);
+            $hasSubmittedNumeric = $submittedRaw !== null && $submittedRaw !== '' && is_numeric($submittedRaw);
+            $submittedFloat = $hasSubmittedNumeric ? (float) $submittedRaw : null;
+
+            $isViolating = !$hasSubmittedNumeric
+                || abs(round($submittedFloat, 2) - round($expected, 2)) > 0.009;
+
+            if (!$isViolating) {
+                continue;
+            }
+
+            if ($hasSubmittedNumeric) {
+                $key = self::makeGrandfatherKey($packageTypeId, $submittedFloat);
+                if (($remainingGrandfathered[$key] ?? 0) > 0) {
+                    $remainingGrandfathered[$key]--;
+                    continue;
+                }
+            }
+
+            if (!array_key_exists($packageTypeId, $packageNamesCache)) {
+                $pkg = PackageType::withTrashed()->find($packageTypeId);
+                $packageNamesCache[$packageTypeId] = $pkg?->name_fr ?? $pkg?->name_en ?? $pkg?->name ?? "Package #{$packageTypeId}";
+            }
+
+            $pkgLabel = $packageNamesCache[$packageTypeId];
+            $expectedFormatted = number_format($expected, 2, '.', '');
+            $fieldKey = $errorPrefix !== '' ? "{$errorPrefix}.{$idx}.unit_price" : "{$idx}.unit_price";
+
+            $errors[$fieldKey] = [
+                "Unit price for {$pkgLabel} is locked (readonly) at {$expectedFormatted} by configured package price rule #{$rule->id}.",
+            ];
+        }
+
+        if (!empty($errors)) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
+    private static function makeGrandfatherKey(int $packageTypeId, float $unitPrice): string
+    {
+        return $packageTypeId . ':' . number_format(round($unitPrice, 2), 2, '.', '');
     }
 
     /**

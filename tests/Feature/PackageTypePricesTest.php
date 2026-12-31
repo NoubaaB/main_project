@@ -23,15 +23,18 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\Audit\AuditPermissionGuard;
+use App\Services\Charges\ChargesDomainService;
 use App\Services\Kpi\KpiCacheService;
 use App\Services\PackagePriceService;
 use App\Services\SecondaryPackagingService;
+use App\Services\Shippings\ShippingsDomainService;
 use App\Services\Stock\StockLotLedgerService;
 use App\Services\WarehouseCacheService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\Sanctum;
 
 uses(RefreshDatabase::class);
@@ -394,12 +397,16 @@ it('evaluates detail price mismatches and attaches them to Charges and Shippings
         'price_difference' => null,
         'price_mismatch_direction' => null,
         'price_rule_id' => null,
+        'price_rule_source' => null,
+        'price_rule_is_readonly' => false,
     ]);
 
     $exactMatch = PackagePriceService::evaluateDetailPrice('PackageType', $this->carton->id, 10.004, '2026-04-01', 'purchase_unit_price');
     expect($exactMatch['price_mismatch'])->toBeFalse();
     expect($exactMatch['expected_unit_price'])->toBe(10.0);
     expect($exactMatch['price_rule_id'])->toBe($rule->id);
+    expect($exactMatch['price_rule_source'])->toBe('package');
+    expect($exactMatch['price_rule_is_readonly'])->toBeFalse();
 
     $higher = PackagePriceService::evaluateDetailPrice('App\\Models\\PackageType', $this->carton->id, 12.25, '2026-04-01', 'purchase_unit_price');
     expect($higher['price_mismatch'])->toBeTrue();
@@ -1146,4 +1153,841 @@ it('prioritizes configured production_unit_price over warehouse lot fallback and
 
     $statsReverted = $this->getJson('/api/productions/packaging-statistics?date_start=2026-04-01&date_end=2026-04-30')->assertStatus(200);
     expect((float) $statsReverted->json('summary.total_cost'))->toBe(120.0);
+});
+
+it('persists is_readonly on POST/PUT and exposes it across /api/package-type-prices, /resolve, /api/me, and REST+GraphQL detail price_rule_is_readonly', function () {
+    // 1. POST without is_readonly -> defaults to false (Optional)
+    $ongoingOptional = $this->postJson('/api/package-type-prices', [
+        'package_type_id' => $this->carton->id,
+        'date_start' => '2026-01-01',
+        'is_ongoing' => true,
+        'purchase_unit_price' => 10.0,
+        'selling_unit_price' => 15.0,
+        'production_unit_price' => 8.5,
+    ])->assertStatus(201)
+        ->assertJsonPath('package_type_price.is_readonly', false)
+        ->assertJsonPath('summary_snackbar.is_readonly', false);
+
+    $ongoingId = (int) $ongoingOptional->json('package_type_price.id');
+
+    // 2. POST with is_readonly = true (dated partial override covering purchase + production only)
+    $datedReadonly = $this->postJson("/api/package-types/{$this->carton->id}/prices", [
+        'date_start' => '2026-03-01',
+        'date_end' => '2026-03-31',
+        'purchase_unit_price' => 12.5,
+        'production_unit_price' => 9.75,
+        'is_readonly' => true,
+    ])->assertStatus(201)
+        ->assertJsonPath('package_type_price.is_readonly', true)
+        ->assertJsonPath('summary_snackbar.is_readonly', true);
+
+    $datedId = (int) $datedReadonly->json('package_type_price.id');
+
+    // 3. PUT omitting is_readonly preserves existing value (true)
+    $this->putJson("/api/package-type-prices/{$datedId}", [
+        'date_start' => '2026-03-01',
+        'date_end' => '2026-03-31',
+        'purchase_unit_price' => 12.75,
+        'production_unit_price' => 9.75,
+    ])->assertStatus(200)
+        ->assertJsonPath('package_type_price.is_readonly', true)
+        ->assertJsonPath('summary_snackbar.is_readonly', true);
+
+    // 4. GET /api/package-type-prices & /api/me expose is_readonly accurately
+    $list = collect($this->getJson('/api/package-type-prices')->assertStatus(200)->json('package_type_prices'));
+    expect($list->firstWhere('id', $datedId)['is_readonly'])->toBeTrue();
+    expect($list->firstWhere('id', $ongoingId)['is_readonly'])->toBeFalse();
+
+    $meRules = collect($this->getJson('/api/me')->assertStatus(200)->json('package_type_prices'));
+    expect($meRules->firstWhere('id', $datedId)['is_readonly'])->toBeTrue();
+    expect($meRules->firstWhere('id', $ongoingId)['is_readonly'])->toBeFalse();
+
+    // 5. GET /api/package-type-prices/resolve returns per-role *_is_readonly AND top-level is_readonly matching ?type=
+    // On 2026-03-15: purchase & production come from $datedReadonly (true), selling inherits $ongoingOptional (false)
+    $this->getJson("/api/package-type-prices/resolve?package_type_id={$this->carton->id}&date=2026-03-15&type=purchase")
+        ->assertStatus(200)
+        ->assertJsonPath('purchase_is_readonly', true)
+        ->assertJsonPath('selling_is_readonly', false)
+        ->assertJsonPath('production_is_readonly', true)
+        ->assertJsonPath('is_readonly', true);
+
+    $this->getJson("/api/package-type-prices/resolve?package_type_id={$this->carton->id}&date=2026-03-15&type=selling")
+        ->assertStatus(200)
+        ->assertJsonPath('purchase_is_readonly', true)
+        ->assertJsonPath('selling_is_readonly', false)
+        ->assertJsonPath('production_is_readonly', true)
+        ->assertJsonPath('is_readonly', false);
+
+    $this->getJson("/api/package-type-prices/resolve?package_type_id={$this->carton->id}&date=2026-03-15&type=production")
+        ->assertStatus(200)
+        ->assertJsonPath('is_readonly', true);
+
+    // Toggle ongoing rule to readonly = true for selling exposure test
+    $this->putJson("/api/package-type-prices/{$ongoingId}", [
+        'date_start' => '2026-01-01',
+        'is_ongoing' => true,
+        'purchase_unit_price' => 10.0,
+        'selling_unit_price' => 15.0,
+        'production_unit_price' => 8.5,
+        'is_readonly' => true,
+    ])->assertStatus(200)
+        ->assertJsonPath('package_type_price.is_readonly', true);
+
+    // 6. Verify detail price_rule_is_readonly = true + price_rule_source = 'package' on REST + GraphQL (Charge & Shipping)
+    $supplier = Supplier::create(['name' => 'Supplier RO Meta']);
+    $chargeCat = ChargeCategory::create(['name' => 'Charge RO Meta']);
+    $pkgChargeCat = DetailChargeCategory::create([
+        'name_fr' => 'Emballage Achat RO Meta',
+        'charge_category_id' => $chargeCat->id,
+        'article_type' => 'PackageType',
+    ]);
+
+    $chargeRes = $this->postJson('/api/charge', [
+        'date' => '2026-03-15',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'reception_tracking_number' => ['PKG-RO-META-C1'],
+        'details' => [
+            [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 12.75,
+                'total_price' => 127.5,
+            ],
+        ],
+    ])->assertStatus(201)
+        ->assertJsonPath('charge.detail_charges.0.price_rule_source', 'package')
+        ->assertJsonPath('charge.detail_charges.0.price_rule_is_readonly', true)
+        ->assertJsonPath('charge.detail_charges.0.price_rule_id', $datedId);
+
+    $chargeId = (int) $chargeRes->json('charge.id');
+
+    $client = Client::create(['name' => 'Client RO Meta']);
+    $shipCat = ShippingCategory::create(['name' => 'Shipping RO Meta']);
+    $pkgShipCat = DetailShippingCategory::create([
+        'name_fr' => 'Emballage Vente RO Meta',
+        'shipping_category_id' => $shipCat->id,
+        'article_type' => 'PackageType',
+    ]);
+
+    $shipRes = $this->postJson('/api/shipping', [
+        'date' => '2026-03-15',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'shipping_tracking_number' => ['PKG-RO-META-S1'],
+        'details' => [
+            [
+                'detail_shipping_category_id' => $pkgShipCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 15.0,
+                'total_price' => 150.0,
+            ],
+        ],
+    ])->assertStatus(201)
+        ->assertJsonPath('shipping.detail_shippings.0.price_rule_source', 'package')
+        ->assertJsonPath('shipping.detail_shippings.0.price_rule_is_readonly', true)
+        ->assertJsonPath('shipping.detail_shippings.0.price_rule_id', $ongoingId);
+
+    $shippingId = (int) $shipRes->json('shipping.id');
+
+    $gql = <<<'GQL'
+query($cid: ID!, $sid: ID!) {
+  charge(id: $cid) {
+    id
+    detail_charges {
+      price_rule_id
+      price_rule_source
+      price_rule_is_readonly
+      price_mismatch
+    }
+  }
+  shipping(id: $sid) {
+    id
+    detail_shippings {
+      price_rule_id
+      price_rule_source
+      price_rule_is_readonly
+      price_mismatch
+    }
+  }
+}
+GQL;
+
+    $gqlRes = $this->postJson('/api/graphql', [
+        'query' => $gql,
+        'variables' => ['cid' => (string) $chargeId, 'sid' => (string) $shippingId],
+    ])->assertStatus(200);
+
+    expect($gqlRes->json('errors'))->toBeNull();
+    expect($gqlRes->json('data.charge.detail_charges.0.price_rule_source'))->toBe('package');
+    expect($gqlRes->json('data.charge.detail_charges.0.price_rule_is_readonly'))->toBeTrue();
+    expect($gqlRes->json('data.shipping.detail_shippings.0.price_rule_source'))->toBe('package');
+    expect($gqlRes->json('data.shipping.detail_shippings.0.price_rule_is_readonly'))->toBeTrue();
+});
+
+it('strictly enforces is_readonly package prices with HTTP 422 on Charge & Shipping POST/PUT and DomainServices with legacy multiset grandfathering', function () {
+    // ── 1. CHARGE: legacy creation -> retroactive readonly rule -> strict 422 vs multiset grandfathering -> date-shift rule change ──
+    $supplier = Supplier::create(['name' => 'Supplier RO Enforce']);
+    $chargeCat = ChargeCategory::create(['name' => 'Charge RO Enforce']);
+    $pkgChargeCat = DetailChargeCategory::create([
+        'name_fr' => 'Emballage Achat RO',
+        'charge_category_id' => $chargeCat->id,
+        'article_type' => 'PackageType',
+    ]);
+
+    // Legacy Charge created BEFORE any readonly rule existed (price = 8.0)
+    $legacyChargeRes = $this->postJson('/api/charge', [
+        'date' => '2026-03-05',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'reception_tracking_number' => ['PKG-RO-CHG-LEG'],
+        'details' => [
+            [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 8.0,
+                'total_price' => 80.0,
+            ],
+        ],
+    ])->assertStatus(201);
+    $legacyChargeId = (int) $legacyChargeRes->json('charge.id');
+
+    // Configure March readonly rule (11.50) and April readonly rule (13.25)
+    $marchRule = PackageTypePrice::create([
+        'package_type_id' => $this->carton->id,
+        'date_start' => '2026-03-01',
+        'date_end' => '2026-03-31',
+        'purchase_unit_price' => 11.5,
+        'selling_unit_price' => 17.5,
+        'is_readonly' => true,
+    ]);
+    $aprilRule = PackageTypePrice::create([
+        'package_type_id' => $this->carton->id,
+        'date_start' => '2026-04-01',
+        'date_end' => '2026-04-30',
+        'purchase_unit_price' => 13.25,
+        'selling_unit_price' => 19.25,
+        'is_readonly' => true,
+    ]);
+
+    // New Charge with tampered price -> 422 on details.0.unit_price
+    $badCharge = $this->postJson('/api/charge', [
+        'date' => '2026-03-10',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'reception_tracking_number' => ['PKG-RO-CHG-BAD'],
+        'details' => [
+            [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 9.0,
+                'total_price' => 90.0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['details.0.unit_price']);
+
+    expect($badCharge->json('errors')['details.0.unit_price'][0])
+        ->toContain('11.50')
+        ->toContain("#{$marchRule->id}");
+
+    // New Charge with null unit_price -> 422
+    $this->postJson('/api/charge', [
+        'date' => '2026-03-10',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'reception_tracking_number' => ['PKG-RO-CHG-NULL'],
+        'details' => [
+            [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => null,
+                'total_price' => 0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['details.0.unit_price']);
+
+    // New Charge with exact configured price (11.50) -> 201
+    $this->postJson('/api/charge', [
+        'date' => '2026-03-10',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'reception_tracking_number' => ['PKG-RO-CHG-OK'],
+        'details' => [
+            [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 11.5,
+                'total_price' => 115.0,
+            ],
+        ],
+    ])->assertStatus(201)
+        ->assertJsonPath('charge.has_package_price_mismatch', false)
+        ->assertJsonPath('charge.detail_charges.0.price_rule_is_readonly', true);
+
+    // PUT legacy Charge editing unrelated description (same date & same legacy price 8.0) -> 200 (grandfathered!)
+    $this->putJson("/api/charge/{$legacyChargeId}", [
+        'date' => '2026-03-05',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'description' => 'Unrelated note edit on legacy package charge',
+        'reception_tracking_number' => ['PKG-RO-CHG-LEG'],
+        'details' => [
+            [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 8.0,
+                'total_price' => 80.0,
+            ],
+        ],
+    ])->assertStatus(200)
+        ->assertJsonPath('charge.has_package_price_mismatch', true)
+        ->assertJsonPath('charge.detail_charges.0.price_mismatch', true)
+        ->assertJsonPath('charge.detail_charges.0.price_rule_is_readonly', true);
+
+    // PUT legacy Charge modifying legacy price from 8.0 to 8.5 -> 422!
+    $this->putJson("/api/charge/{$legacyChargeId}", [
+        'date' => '2026-03-05',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'reception_tracking_number' => ['PKG-RO-CHG-LEG'],
+        'details' => [
+            [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 8.5,
+                'total_price' => 85.0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['details.0.unit_price']);
+
+    // PUT legacy Charge keeping 8.0 AND adding a second line at 8.0 -> 422 on details.1.unit_price (multiset exhausted!)
+    $this->putJson("/api/charge/{$legacyChargeId}", [
+        'date' => '2026-03-05',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'reception_tracking_number' => ['PKG-RO-CHG-LEG'],
+        'details' => [
+            [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 8.0,
+                'total_price' => 80.0,
+            ],
+            [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 5,
+                'unit_price' => 8.0,
+                'total_price' => 40.0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['details.1.unit_price']);
+
+    // PUT legacy Charge moving date into April (different readonly rule $aprilRule) -> 422 (NOT grandfathered!)
+    $dateShiftCharge = $this->putJson("/api/charge/{$legacyChargeId}", [
+        'date' => '2026-04-05',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'reception_tracking_number' => ['PKG-RO-CHG-LEG'],
+        'details' => [
+            [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 8.0,
+                'total_price' => 80.0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['details.0.unit_price']);
+
+    expect($dateShiftCharge->json('errors')['details.0.unit_price'][0])
+        ->toContain('13.25')
+        ->toContain("#{$aprilRule->id}");
+
+    // ChargesDomainService::normalizeAndComputeCharge enforces readonly on create & grandfathers on update
+    $chargesDomain = app(ChargesDomainService::class);
+    expect(fn () => $chargesDomain->normalizeAndComputeCharge([
+        'date' => '2026-03-10',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'details' => [[
+            'detail_charge_category_id' => $pkgChargeCat->id,
+            'stockable_type' => 'PackageType',
+            'stockable_id' => $this->carton->id,
+            'weight' => 0,
+            'nbr_box' => 10,
+            'unit_price' => 8.0,
+        ]],
+    ]))->toThrow(ValidationException::class);
+
+    $domainGrandfathered = $chargesDomain->normalizeAndComputeCharge([
+        'date' => '2026-03-05',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'details' => [[
+            'detail_charge_category_id' => $pkgChargeCat->id,
+            'stockable_type' => 'PackageType',
+            'stockable_id' => $this->carton->id,
+            'weight' => 0,
+            'nbr_box' => 10,
+            'unit_price' => 8.0,
+        ]],
+    ], true, $legacyChargeId);
+    expect($domainGrandfathered['details'][0]['unit_price'])->toBe(8.0);
+
+    // ── 2. SHIPPING: legacy creation -> strict 422 vs multiset grandfathering -> date-shift rule change ──
+    $client = Client::create(['name' => 'Client RO Enforce']);
+    $shipCat = ShippingCategory::create(['name' => 'Shipping RO Enforce']);
+    $pkgShipCat = DetailShippingCategory::create([
+        'name_fr' => 'Emballage Vente RO',
+        'shipping_category_id' => $shipCat->id,
+        'article_type' => 'PackageType',
+    ]);
+
+    // Legacy Shipping created in Feb (before March rule) at 14.0, then we add a retroactive Feb readonly rule
+    $legacyShipRes = $this->postJson('/api/shipping', [
+        'date' => '2026-02-10',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'shipping_tracking_number' => ['PKG-RO-SHP-LEG'],
+        'details' => [
+            [
+                'detail_shipping_category_id' => $pkgShipCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 14.0,
+                'total_price' => 140.0,
+            ],
+        ],
+    ])->assertStatus(201);
+    $legacyShipId = (int) $legacyShipRes->json('shipping.id');
+
+    PackageTypePrice::create([
+        'package_type_id' => $this->carton->id,
+        'date_start' => '2026-02-01',
+        'date_end' => '2026-02-28',
+        'selling_unit_price' => 16.0,
+        'is_readonly' => true,
+    ]);
+
+    // New Shipping in March with tampered selling price (15.0 vs 17.50) -> 422
+    $badShip = $this->postJson('/api/shipping', [
+        'date' => '2026-03-12',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'shipping_tracking_number' => ['PKG-RO-SHP-BAD'],
+        'details' => [
+            [
+                'detail_shipping_category_id' => $pkgShipCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 15.0,
+                'total_price' => 150.0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['details.0.unit_price']);
+
+    expect($badShip->json('errors')['details.0.unit_price'][0])
+        ->toContain('17.50')
+        ->toContain("#{$marchRule->id}");
+
+    // New Shipping in March with null selling price -> 422
+    $this->postJson('/api/shipping', [
+        'date' => '2026-03-12',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'shipping_tracking_number' => ['PKG-RO-SHP-NULL'],
+        'details' => [
+            [
+                'detail_shipping_category_id' => $pkgShipCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => null,
+                'total_price' => 0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['details.0.unit_price']);
+
+    // New Shipping in March with exact configured price (17.50) -> 201
+    $this->postJson('/api/shipping', [
+        'date' => '2026-03-12',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'shipping_tracking_number' => ['PKG-RO-SHP-OK'],
+        'details' => [
+            [
+                'detail_shipping_category_id' => $pkgShipCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 17.5,
+                'total_price' => 175.0,
+            ],
+        ],
+    ])->assertStatus(201)
+        ->assertJsonPath('shipping.has_package_price_mismatch', false)
+        ->assertJsonPath('shipping.detail_shippings.0.price_rule_is_readonly', true);
+
+    // PUT legacy Shipping keeping same date & untouched 14.0 -> 200 (grandfathered!)
+    $this->putJson("/api/shipping/{$legacyShipId}", [
+        'date' => '2026-02-10',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'description' => 'Unrelated shipping note update',
+        'shipping_tracking_number' => ['PKG-RO-SHP-LEG'],
+        'details' => [
+            [
+                'detail_shipping_category_id' => $pkgShipCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 14.0,
+                'total_price' => 140.0,
+            ],
+        ],
+    ])->assertStatus(200)
+        ->assertJsonPath('shipping.has_package_price_mismatch', true)
+        ->assertJsonPath('shipping.detail_shippings.0.price_rule_is_readonly', true);
+
+    // PUT legacy Shipping modifying unit_price to 14.5 -> 422!
+    $this->putJson("/api/shipping/{$legacyShipId}", [
+        'date' => '2026-02-10',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'shipping_tracking_number' => ['PKG-RO-SHP-LEG'],
+        'details' => [
+            [
+                'detail_shipping_category_id' => $pkgShipCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 14.5,
+                'total_price' => 145.0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['details.0.unit_price']);
+
+    // PUT legacy Shipping moving date into March (different readonly rule $marchRule) -> 422!
+    $this->putJson("/api/shipping/{$legacyShipId}", [
+        'date' => '2026-03-10',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'shipping_tracking_number' => ['PKG-RO-SHP-LEG'],
+        'details' => [
+            [
+                'detail_shipping_category_id' => $pkgShipCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'weight' => 0,
+                'nbr_box' => 10,
+                'unit_price' => 14.0,
+                'total_price' => 140.0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['details.0.unit_price']);
+
+    // ShippingsDomainService::normalizeAndComputeShipping enforces readonly on create & grandfathers on update
+    $shippingsDomain = app(ShippingsDomainService::class);
+    expect(fn () => $shippingsDomain->normalizeAndComputeShipping([
+        'date' => '2026-03-12',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'details' => [[
+            'detail_shipping_category_id' => $pkgShipCat->id,
+            'stockable_type' => 'PackageType',
+            'stockable_id' => $this->carton->id,
+            'weight' => 0,
+            'nbr_box' => 10,
+            'unit_price' => 14.0,
+        ]],
+    ]))->toThrow(ValidationException::class);
+
+    $shipDomainGrandfathered = $shippingsDomain->normalizeAndComputeShipping([
+        'date' => '2026-02-10',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'details' => [[
+            'detail_shipping_category_id' => $pkgShipCat->id,
+            'stockable_type' => 'PackageType',
+            'stockable_id' => $this->carton->id,
+            'weight' => 0,
+            'nbr_box' => 10,
+            'unit_price' => 14.0,
+        ]],
+    ], $legacyShipId);
+    expect($shipDomainGrandfathered['details'][0]['unit_price'])->toBe(14.0);
+});
+
+it('enforces is_readonly package prices across BulkRecordUpdateService for Charge and Shipping (add_line, update_matching, and date shifts)', function () {
+    $supplier = Supplier::create(['name' => 'Supplier Bulk Pkg RO']);
+    $chargeCat = ChargeCategory::create(['name' => 'Charge Bulk Pkg RO']);
+    $pkgChargeCat = DetailChargeCategory::create([
+        'name_fr' => 'Emballage Bulk Achat',
+        'charge_category_id' => $chargeCat->id,
+        'article_type' => 'PackageType',
+    ]);
+
+    $client = Client::create(['name' => 'Client Bulk Pkg RO']);
+    $shipCat = ShippingCategory::create(['name' => 'Shipping Bulk Pkg RO']);
+    $pkgShipCat = DetailShippingCategory::create([
+        'name_fr' => 'Emballage Bulk Vente',
+        'shipping_category_id' => $shipCat->id,
+        'article_type' => 'PackageType',
+    ]);
+
+    // Seed legacy Charge & Shipping on 2026-03-05 BEFORE readonly rules exist
+    $charge = Charge::create([
+        'date' => '2026-03-05',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'total_price' => 80.0,
+        'total_weight' => 0,
+    ]);
+    $dc = DetailCharge::create([
+        'charge_id' => $charge->id,
+        'detail_charge_category_id' => $pkgChargeCat->id,
+        'stockable_type' => 'PackageType',
+        'stockable_id' => $this->carton->id,
+        'weight' => 0,
+        'nbr_box' => 10,
+        'unit_price' => 8.0,
+        'total_price' => 80.0,
+    ]);
+
+    $shipping = Shipping::create([
+        'date' => '2026-03-05',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'direction' => 'local',
+        'total_price' => 130.0,
+        'total_weight' => 0,
+    ]);
+    $ds = DetailShipping::create([
+        'shipping_id' => $shipping->id,
+        'detail_shipping_category_id' => $pkgShipCat->id,
+        'stockable_type' => 'PackageType',
+        'stockable_id' => $this->carton->id,
+        'weight' => 0,
+        'nbr_box' => 10,
+        'unit_price' => 13.0,
+        'total_price' => 130.0,
+    ]);
+
+    // Create March readonly rule (purchase=10.50, selling=16.50) and April readonly rule (purchase=12.00, selling=18.00)
+    $marchRule = PackageTypePrice::create([
+        'package_type_id' => $this->carton->id,
+        'date_start' => '2026-03-01',
+        'date_end' => '2026-03-31',
+        'purchase_unit_price' => 10.5,
+        'selling_unit_price' => 16.5,
+        'is_readonly' => true,
+    ]);
+    $aprilRule = PackageTypePrice::create([
+        'package_type_id' => $this->carton->id,
+        'date_start' => '2026-04-01',
+        'date_end' => '2026-04-30',
+        'purchase_unit_price' => 12.0,
+        'selling_unit_price' => 18.0,
+        'is_readonly' => true,
+    ]);
+
+    // ── CHARGE BULK OPERATIONS ──
+    // 1. add_line with tampered price -> 422
+    $this->postJson('/api/charge/bulk-update', [
+        'ids' => [$charge->id],
+        'detail_operations' => [
+            'mode' => 'add_line',
+            'new_detail' => [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'nbr_box' => 5,
+                'unit_price' => 9.0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['detail_operations.new_detail.0.unit_price']);
+
+    // 2. add_line with exact configured price (10.50) -> 200
+    $this->postJson('/api/charge/bulk-update', [
+        'ids' => [$charge->id],
+        'detail_operations' => [
+            'mode' => 'add_line',
+            'new_detail' => [
+                'detail_charge_category_id' => $pkgChargeCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'nbr_box' => 5,
+                'unit_price' => 10.5,
+            ],
+        ],
+    ])->assertStatus(200)->assertJsonPath('detail_added_count', 1);
+
+    // 3. update_matching tampering unit_price on legacy line -> 422
+    $this->postJson('/api/charge/bulk-update', [
+        'ids' => [$charge->id],
+        'detail_operations' => [
+            'mode' => 'update_matching',
+            'detail_ids' => [$dc->id],
+            'updates' => [
+                'unit_price' => 9.25,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['detail_operations.updates.0.unit_price']);
+
+    // 4. Parent date shift STAYING within the same March rule -> 200 (legacy 8.0 grandfathered!)
+    $this->postJson('/api/charge/bulk-update', [
+        'ids' => [$charge->id],
+        'fields' => [
+            'date' => '2026-03-18',
+        ],
+    ])->assertStatus(200)->assertJsonPath('updated_count', 1);
+
+    // 5. Parent date shift INTO April (different readonly rule $aprilRule) -> 422 (NOT grandfathered!)
+    $bulkDateReject = $this->postJson('/api/charge/bulk-update', [
+        'ids' => [$charge->id],
+        'fields' => [
+            'date' => '2026-04-10',
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['fields.0.unit_price']);
+
+    expect($bulkDateReject->json('errors')['fields.0.unit_price'][0])
+        ->toContain('12.00')
+        ->toContain("#{$aprilRule->id}");
+
+    // 6. update_matching aligning legacy line to exact configured March price (10.50) -> 200
+    $this->postJson('/api/charge/bulk-update', [
+        'ids' => [$charge->id],
+        'detail_operations' => [
+            'mode' => 'update_matching',
+            'detail_ids' => [$dc->id],
+            'updates' => [
+                'unit_price' => 10.5,
+            ],
+        ],
+    ])->assertStatus(200)->assertJsonPath('detail_updated_count', 1);
+
+    // ── SHIPPING BULK OPERATIONS ──
+    // 1. add_line with tampered selling price -> 422
+    $this->postJson('/api/shipping/bulk-update', [
+        'ids' => [$shipping->id],
+        'detail_operations' => [
+            'mode' => 'add_line',
+            'new_detail' => [
+                'detail_shipping_category_id' => $pkgShipCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'nbr_box' => 4,
+                'unit_price' => 15.0,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['detail_operations.new_detail.0.unit_price']);
+
+    // 2. add_line with exact configured selling price (16.50) -> 200
+    $this->postJson('/api/shipping/bulk-update', [
+        'ids' => [$shipping->id],
+        'detail_operations' => [
+            'mode' => 'add_line',
+            'new_detail' => [
+                'detail_shipping_category_id' => $pkgShipCat->id,
+                'stockable_type' => 'PackageType',
+                'stockable_id' => $this->carton->id,
+                'nbr_box' => 4,
+                'unit_price' => 16.5,
+            ],
+        ],
+    ])->assertStatus(200)->assertJsonPath('detail_added_count', 1);
+
+    // 3. update_matching tampering selling unit_price on legacy line -> 422
+    $this->postJson('/api/shipping/bulk-update', [
+        'ids' => [$shipping->id],
+        'detail_operations' => [
+            'mode' => 'update_matching',
+            'detail_ids' => [$ds->id],
+            'updates' => [
+                'unit_price' => 14.5,
+            ],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['detail_operations.updates.0.unit_price']);
+
+    // 4. Parent date shift STAYING within the same March rule -> 200 (legacy 13.0 grandfathered!)
+    $this->postJson('/api/shipping/bulk-update', [
+        'ids' => [$shipping->id],
+        'fields' => [
+            'date' => '2026-03-20',
+        ],
+    ])->assertStatus(200)->assertJsonPath('updated_count', 1);
+
+    // 5. Parent date shift INTO April (different readonly rule $aprilRule) -> 422!
+    $shipDateReject = $this->postJson('/api/shipping/bulk-update', [
+        'ids' => [$shipping->id],
+        'fields' => [
+            'date' => '2026-04-12',
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors(['fields.0.unit_price']);
+
+    expect($shipDateReject->json('errors')['fields.0.unit_price'][0])
+        ->toContain('18.00')
+        ->toContain("#{$aprilRule->id}");
+
+    // 6. update_matching aligning legacy shipping line to exact March rule price (16.50) -> 200
+    $this->postJson('/api/shipping/bulk-update', [
+        'ids' => [$shipping->id],
+        'detail_operations' => [
+            'mode' => 'update_matching',
+            'detail_ids' => [$ds->id],
+            'updates' => [
+                'unit_price' => 16.5,
+            ],
+        ],
+    ])->assertStatus(200)->assertJsonPath('detail_updated_count', 1);
 });

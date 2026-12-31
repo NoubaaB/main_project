@@ -516,10 +516,12 @@ class ChargesDomainService
         }
 
         $grandfatheredFishPrices = [];
+        $grandfatheredPackagePrices = [];
         if ($ignoreChargeId !== null) {
             $existingCharge = Charge::query()
                 ->whereNull('deleted_at')
                 ->find($ignoreChargeId, ['id', 'charge_category_id', 'date']);
+            $existingDateYmd = $existingCharge?->date ? Carbon::parse($existingCharge->date)->toDateString() : null;
             $existingDetails = DetailCharge::query()
                 ->where('charge_id', $ignoreChargeId)
                 ->whereNull('deleted_at')
@@ -528,8 +530,14 @@ class ChargesDomainService
                 $existingDetails,
                 'charge',
                 $existingCharge?->charge_category_id !== null ? (int) $existingCharge->charge_category_id : null,
-                $existingCharge?->date ? Carbon::parse($existingCharge->date)->toDateString() : null,
+                $existingDateYmd,
                 (int) $validated['charge_category_id'],
+                $date
+            );
+            $grandfatheredPackagePrices = PackagePriceService::buildGrandfatheredPackagePriceMultiset(
+                $existingDetails,
+                'purchase_unit_price',
+                $existingDateYmd,
                 $date
             );
         }
@@ -539,6 +547,12 @@ class ChargesDomainService
             (int) $validated['charge_category_id'],
             $date,
             $grandfatheredFishPrices
+        );
+        PackagePriceService::assertReadonlyPackagePrices(
+            $fishPriceCheckDetails,
+            'purchase_unit_price',
+            $date,
+            $grandfatheredPackagePrices
         );
 
         if ($totalWeight > $maxWeight) {

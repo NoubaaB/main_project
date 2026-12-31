@@ -1105,7 +1105,7 @@ export default {
           diff = res?.diff ?? null;
           direction = res?.direction ?? null;
           ruleId = res?.rule?.id ?? dc.price_rule_id ?? null;
-          isReadonly = false;
+          isReadonly = Boolean(res?.is_readonly ?? res?.rule?.is_readonly);
           ruleStart = res?.rule?.date_start || null;
           ruleEnd = res?.rule?.date_end || null;
         } else if (isFish && useLiveFishStore) {

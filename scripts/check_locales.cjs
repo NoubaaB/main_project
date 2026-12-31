@@ -1697,6 +1697,9 @@ const keysToCheck = [
   'pkg_price_source_configured',
   'pkg_price_source_lot_fallback',
   'pkg_price_no_rules',
+  'pkg_price_mode_readonly_hint',
+  'pkg_price_mode_optional_hint',
+  'pkg_price_readonly_locked_hint',
 
   // Fish Unit Price Parameters (Charges / Production / Shipping + Categories + Readonly/Optional)
   'fish_price_manage_action',

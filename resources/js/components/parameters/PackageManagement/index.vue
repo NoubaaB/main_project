@@ -57,7 +57,7 @@
             @keydown.enter.prevent="openPriceDialog(item)"
           >
             <template v-if="hasAnyCurrentPrice(item.id)">
-              <v-tooltip v-if="getPackageCurrentPrices(item.id).purchase !== null" :text="$t('pkg_price_purchase') + ' • ' + $t('pkg_price_purchase_hint')" location="top">
+              <v-tooltip v-if="getPackageCurrentPrices(item.id).purchase !== null" :text="buildPkgPriceChipTooltip('purchase', getPackageCurrentPrices(item.id))" location="top">
                 <template #activator="{ props }">
                   <v-chip
                     v-bind="props"
@@ -68,11 +68,16 @@
                   >
                     <v-icon start size="12">mdi-cart-arrow-down</v-icon>
                     {{ main.formatDisplayNumber(getPackageCurrentPrices(item.id).purchase) }}
+                    <v-icon
+                      v-if="getPackageCurrentPrices(item.id).purchaseIsReadonly"
+                      size="11"
+                      class="ms-1"
+                    >mdi-lock-outline</v-icon>
                   </v-chip>
                 </template>
               </v-tooltip>
 
-              <v-tooltip v-if="getPackageCurrentPrices(item.id).selling !== null" :text="$t('pkg_price_selling') + ' • ' + $t('pkg_price_selling_hint')" location="top">
+              <v-tooltip v-if="getPackageCurrentPrices(item.id).selling !== null" :text="buildPkgPriceChipTooltip('selling', getPackageCurrentPrices(item.id))" location="top">
                 <template #activator="{ props }">
                   <v-chip
                     v-bind="props"
@@ -83,11 +88,16 @@
                   >
                     <v-icon start size="12">mdi-truck-delivery-outline</v-icon>
                     {{ main.formatDisplayNumber(getPackageCurrentPrices(item.id).selling) }}
+                    <v-icon
+                      v-if="getPackageCurrentPrices(item.id).sellingIsReadonly"
+                      size="11"
+                      class="ms-1"
+                    >mdi-lock-outline</v-icon>
                   </v-chip>
                 </template>
               </v-tooltip>
 
-              <v-tooltip v-if="getPackageCurrentPrices(item.id).production !== null" :text="$t('pkg_price_production') + ' • ' + $t('pkg_price_production_hint')" location="top">
+              <v-tooltip v-if="getPackageCurrentPrices(item.id).production !== null" :text="buildPkgPriceChipTooltip('production', getPackageCurrentPrices(item.id))" location="top">
                 <template #activator="{ props }">
                   <v-chip
                     v-bind="props"
@@ -98,6 +108,11 @@
                   >
                     <v-icon start size="12">mdi-factory</v-icon>
                     {{ main.formatDisplayNumber(getPackageCurrentPrices(item.id).production) }}
+                    <v-icon
+                      v-if="getPackageCurrentPrices(item.id).productionIsReadonly"
+                      size="11"
+                      class="ms-1"
+                    >mdi-lock-outline</v-icon>
                   </v-chip>
                 </template>
               </v-tooltip>
@@ -333,6 +348,7 @@
                 <span class="ms-1">
                   {{ selectedCurrentPrices.purchase !== null ? main.formatDisplayNumber(selectedCurrentPrices.purchase) + ' ' + currencyLabel : $t('pkg_price_not_configured') }}
                 </span>
+                <v-icon v-if="selectedCurrentPrices.purchaseIsReadonly" size="13" class="ms-1">mdi-lock-outline</v-icon>
               </v-chip>
               <v-chip size="small" color="#4643a0" variant="tonal" class="fnm-currency-num font-weight-bold pm-chip-selling">
                 <v-icon start size="14">mdi-truck-delivery-outline</v-icon>
@@ -340,6 +356,7 @@
                 <span class="ms-1">
                   {{ selectedCurrentPrices.selling !== null ? main.formatDisplayNumber(selectedCurrentPrices.selling) + ' ' + currencyLabel : $t('pkg_price_not_configured') }}
                 </span>
+                <v-icon v-if="selectedCurrentPrices.sellingIsReadonly" size="13" class="ms-1">mdi-lock-outline</v-icon>
               </v-chip>
               <v-chip size="small" color="#00897B" variant="tonal" class="fnm-currency-num font-weight-bold">
                 <v-icon start size="14">mdi-factory</v-icon>
@@ -347,6 +364,7 @@
                 <span class="ms-1">
                   {{ selectedCurrentPrices.production !== null ? main.formatDisplayNumber(selectedCurrentPrices.production) + ' ' + currencyLabel : $t('pkg_price_not_configured') }}
                 </span>
+                <v-icon v-if="selectedCurrentPrices.productionIsReadonly" size="13" class="ms-1">mdi-lock-outline</v-icon>
               </v-chip>
             </div>
           </div>
@@ -360,15 +378,26 @@
                 </v-icon>
                 {{ editingPriceRule ? ($t('edit') + ' • ' + $t('pkg_price_modal_title')) : $t('pkg_price_modal_title') }}
               </div>
-              <v-chip
-                size="x-small"
-                :color="priceForm.period_mode === 'ongoing' ? 'success' : '#546E7A'"
-                variant="tonal"
-                class="font-weight-bold"
-              >
-                <v-icon start size="12">{{ priceForm.period_mode === 'ongoing' ? 'mdi-infinity' : 'mdi-calendar-range' }}</v-icon>
-                {{ priceForm.period_mode === 'ongoing' ? $t('ongoing') : $t('wap_dated_badge') }}
-              </v-chip>
+              <div class="d-flex align-center flex-wrap ga-2">
+                <v-chip
+                  size="x-small"
+                  :color="priceForm.is_readonly ? '#546E7A' : '#F59E0B'"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">{{ priceForm.is_readonly ? 'mdi-lock-outline' : 'mdi-pencil-outline' }}</v-icon>
+                  {{ priceForm.is_readonly ? $t('fish_price_mode_readonly') : $t('fish_price_mode_optional') }}
+                </v-chip>
+                <v-chip
+                  size="x-small"
+                  :color="priceForm.period_mode === 'ongoing' ? 'success' : '#546E7A'"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">{{ priceForm.period_mode === 'ongoing' ? 'mdi-infinity' : 'mdi-calendar-range' }}</v-icon>
+                  {{ priceForm.period_mode === 'ongoing' ? $t('ongoing') : $t('wap_dated_badge') }}
+                </v-chip>
+              </div>
             </div>
 
             <v-alert
@@ -473,6 +502,36 @@
                   hide-details="auto"
                   class="mb-2"
                 ></v-text-field>
+              </v-col>
+
+              <!-- Input Behavior (Optional vs Readonly) -->
+              <v-col cols="12" class="mt-1 mb-2">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <div class="text-caption font-weight-bold pm-accent-text d-flex align-center">
+                    <v-icon size="15" :color="priceForm.is_readonly ? '#546E7A' : '#F59E0B'" class="mr-1">
+                      {{ priceForm.is_readonly ? 'mdi-shield-lock-outline' : 'mdi-shield-edit-outline' }}
+                    </v-icon>
+                    {{ $t('fish_price_enforcement_mode') }}
+                  </div>
+                  <SegmentedPillToggle
+                    v-model="priceForm.is_readonly"
+                    size="small"
+                    :color="priceForm.is_readonly ? '#546E7A' : '#F59E0B'"
+                    :items="[
+                      { value: false, label: $t('fish_price_mode_optional'), icon: 'mdi-pencil-outline' },
+                      { value: true, label: $t('fish_price_mode_readonly'), icon: 'mdi-lock-outline' }
+                    ]"
+                  />
+                </div>
+                <div
+                  class="pm-enforcement-hint rounded-lg px-3 py-2 d-flex align-center ga-2 text-caption"
+                  :class="priceForm.is_readonly ? 'pm-enforcement-hint--readonly' : 'pm-enforcement-hint--optional'"
+                >
+                  <v-icon size="16" :color="priceForm.is_readonly ? '#546E7A' : '#F59E0B'">
+                    {{ priceForm.is_readonly ? 'mdi-lock-outline' : 'mdi-information-outline' }}
+                  </v-icon>
+                  <span>{{ priceForm.is_readonly ? $t('pkg_price_mode_readonly_hint') : $t('pkg_price_mode_optional_hint') }}</span>
+                </div>
               </v-col>
 
               <!-- Validity Mode & VCalendar -->
@@ -587,6 +646,18 @@
             empty-icon="mdi-tag-off-outline"
             :empty-title="$t('pkg_price_no_rules')"
           >
+            <template #[`item.mode`]="{ item }">
+              <v-chip
+                size="x-small"
+                :color="item.is_readonly ? '#546E7A' : '#F59E0B'"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">{{ item.is_readonly ? 'mdi-lock-outline' : 'mdi-pencil-outline' }}</v-icon>
+                {{ item.is_readonly ? $t('fish_price_mode_readonly') : $t('fish_price_mode_optional') }}
+              </v-chip>
+            </template>
+
             <template #[`item.rule_status`]="{ item }">
               <v-chip
                 size="x-small"
@@ -856,6 +927,7 @@ export default {
         purchase_unit_price: null,
         selling_unit_price: null,
         production_unit_price: null,
+        is_readonly: false,
         notes: '',
         period_mode: 'ongoing',
       },
@@ -884,7 +956,14 @@ export default {
       // Touch priceVersion for instant reactivity on store/WS updates
       void this.packageTypeStore.priceVersion;
       if (!this.selectedPackageForPrice?.id) {
-        return { purchase: null, selling: null, production: null };
+        return {
+          purchase: null,
+          selling: null,
+          production: null,
+          purchaseIsReadonly: false,
+          sellingIsReadonly: false,
+          productionIsReadonly: false,
+        };
       }
       return this.packageTypeStore.getCurrentPricesForPackage(this.selectedPackageForPrice.id);
     },
@@ -902,6 +981,7 @@ export default {
     },
     priceHeaders() {
       return [
+        { title: this.$t('fish_price_enforcement_mode'), key: 'mode', align: 'center', width: 152, minWidth: 136, skeletonType: 'chip', skeletonWidth: 112 },
         { title: this.$t('wap_rule_status'), key: 'rule_status', align: 'center', width: 120, minWidth: 105, skeletonType: 'chip', skeletonWidth: 84 },
         { title: this.$t('date_start'), key: 'date_start', align: 'center', width: 120, minWidth: 105, skeletonType: 'text', skeletonWidth: 84 },
         { title: this.$t('date_end'), key: 'date_end', align: 'center', width: 125, minWidth: 105, skeletonType: 'chip', skeletonWidth: 88 },
@@ -954,6 +1034,19 @@ export default {
     hasAnyCurrentPrice(packageTypeId) {
       const p = this.getPackageCurrentPrices(packageTypeId);
       return p.purchase !== null || p.selling !== null || p.production !== null;
+    },
+    buildPkgPriceChipTooltip(role, prices) {
+      const meta = {
+        purchase: { labelKey: 'pkg_price_purchase', hintKey: 'pkg_price_purchase_hint', readonlyKey: 'purchaseIsReadonly' },
+        selling: { labelKey: 'pkg_price_selling', hintKey: 'pkg_price_selling_hint', readonlyKey: 'sellingIsReadonly' },
+        production: { labelKey: 'pkg_price_production', hintKey: 'pkg_price_production_hint', readonlyKey: 'productionIsReadonly' },
+      }[role];
+      if (!meta) return '';
+      return [
+        this.$t(meta.labelKey),
+        this.$t(meta.hintKey),
+        prices?.[meta.readonlyKey] ? this.$t('fish_price_mode_readonly') : this.$t('fish_price_mode_optional'),
+      ].join(' • ');
     },
     formatLocalDate(d) {
       if (!d) return null;
@@ -1113,9 +1206,9 @@ export default {
       if (key === 'current_prices') {
         const p = this.getPackageCurrentPrices(item.id);
         const parts = [];
-        if (p.purchase !== null) parts.push(`${this.$t('pkg_price_purchase')}: ${this.main.formatDisplayNumber(p.purchase)}`);
-        if (p.selling !== null) parts.push(`${this.$t('pkg_price_selling')}: ${this.main.formatDisplayNumber(p.selling)}`);
-        if (p.production !== null) parts.push(`${this.$t('pkg_price_production')}: ${this.main.formatDisplayNumber(p.production)}`);
+        if (p.purchase !== null) parts.push(`${this.$t('pkg_price_purchase')}: ${this.main.formatDisplayNumber(p.purchase)}${p.purchaseIsReadonly ? ` (${this.$t('fish_price_mode_readonly')})` : ''}`);
+        if (p.selling !== null) parts.push(`${this.$t('pkg_price_selling')}: ${this.main.formatDisplayNumber(p.selling)}${p.sellingIsReadonly ? ` (${this.$t('fish_price_mode_readonly')})` : ''}`);
+        if (p.production !== null) parts.push(`${this.$t('pkg_price_production')}: ${this.main.formatDisplayNumber(p.production)}${p.productionIsReadonly ? ` (${this.$t('fish_price_mode_readonly')})` : ''}`);
         return parts.length ? parts.join(' | ') : this.$t('pkg_price_not_configured');
       }
       const val = item[key];
@@ -1135,6 +1228,7 @@ export default {
       return undefined;
     },
     getPriceRuleColumnValue(item, key) {
+      if (key === 'mode') return item.is_readonly ? this.$t('fish_price_mode_readonly') : this.$t('fish_price_mode_optional');
       if (key === 'rule_status') return !item.date_end ? this.$t('ongoing') : this.$t('wap_dated_badge');
       if (key === 'date_start') return item.date_start ? this.main.formateDate(item.date_start) : '—';
       if (key === 'date_end') return item.date_end ? this.main.formateDate(item.date_end) : this.$t('ongoing');
@@ -1157,6 +1251,7 @@ export default {
       return item[key] ?? '';
     },
     getPriceRuleSortValue(item, key) {
+      if (key === 'mode') return item.is_readonly ? 1 : 0;
       if (key === 'rule_status') return !item.date_end ? 1 : 0;
       if (key === 'date_start') {
         return item.date_start ? new Date(String(item.date_start).substring(0, 10) + 'T00:00:00').getTime() : null;
@@ -1278,6 +1373,7 @@ export default {
         purchase_unit_price: null,
         selling_unit_price: null,
         production_unit_price: null,
+        is_readonly: false,
         notes: '',
         period_mode: 'ongoing',
       };
@@ -1319,6 +1415,7 @@ export default {
         purchase_unit_price: item.purchase_unit_price !== null && item.purchase_unit_price !== undefined ? item.purchase_unit_price : null,
         selling_unit_price: item.selling_unit_price !== null && item.selling_unit_price !== undefined ? item.selling_unit_price : null,
         production_unit_price: item.production_unit_price !== null && item.production_unit_price !== undefined ? item.production_unit_price : null,
+        is_readonly: Boolean(item.is_readonly),
         notes: item.notes || '',
         period_mode: item.date_end ? 'date_range' : 'ongoing',
       };
@@ -1360,6 +1457,7 @@ export default {
           purchase_unit_price: purchase,
           selling_unit_price: selling,
           production_unit_price: production,
+          is_readonly: Boolean(this.priceForm.is_readonly),
           notes: (this.priceForm.notes || '').trim() || null,
         };
 
@@ -1503,6 +1601,18 @@ export default {
   color: #546E7A;
 }
 
+.pm-enforcement-hint--readonly {
+  background: rgba(84, 110, 122, 0.09);
+  border: 1px solid rgba(84, 110, 122, 0.28);
+  color: #37474F;
+}
+
+.pm-enforcement-hint--optional {
+  background: rgba(245, 158, 11, 0.09);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: #92400E;
+}
+
 .pm-delete-target-box {
   background: rgba(84, 110, 122, 0.08);
   border: 1px solid rgba(84, 110, 122, 0.18);
@@ -1546,6 +1656,32 @@ export default {
 :deep(.v-theme--dark) .pm-accent-text,
 .v-theme--dark .pm-accent-text {
   color: #B0BEC5;
+}
+
+:deep(.v-theme--dark) .pm-snapshot-strip,
+.v-theme--dark .pm-snapshot-strip {
+  background: rgba(120, 144, 156, 0.11);
+  border-color: rgba(144, 164, 174, 0.26);
+}
+
+:deep(.v-theme--dark) .pm-price-form-card,
+.v-theme--dark .pm-price-form-card {
+  background: rgba(120, 144, 156, 0.06);
+  border-color: rgba(144, 164, 174, 0.26) !important;
+}
+
+:deep(.v-theme--dark) .pm-enforcement-hint--readonly,
+.v-theme--dark .pm-enforcement-hint--readonly {
+  background: rgba(120, 144, 156, 0.16);
+  border-color: rgba(144, 164, 174, 0.34);
+  color: #CFD8DC;
+}
+
+:deep(.v-theme--dark) .pm-enforcement-hint--optional,
+.v-theme--dark .pm-enforcement-hint--optional {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.32);
+  color: #FDE68A;
 }
 
 :deep(.v-theme--dark) .pm-delete-target-box,

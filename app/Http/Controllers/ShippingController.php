@@ -68,11 +68,17 @@ class ShippingController extends Controller
             'detail_shipping_category_id'
         );
 
+        $shippingDateYmd = \Carbon\Carbon::parse((string) $data['date'])->toDateString();
         FishPriceService::assertReadonlyFishPrices(
             $data['details'],
             'shipping',
             (int) $data['shipping_category_id'],
-            \Carbon\Carbon::parse((string) $data['date'])->toDateString()
+            $shippingDateYmd
+        );
+        PackagePriceService::assertReadonlyPackagePrices(
+            $data['details'],
+            'selling_unit_price',
+            $shippingDateYmd
         );
 
         $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
@@ -212,8 +218,9 @@ class ShippingController extends Controller
         $oldDateYmd = $shipping->date instanceof \DateTimeInterface
             ? $shipping->date->format('Y-m-d')
             : ($shipping->date !== null ? substr((string) $shipping->date, 0, 10) : null);
+        $existingDetails = $shipping->detailShippings()->get(['stockable_type', 'stockable_id', 'unit_price']);
         $grandfatheredFishPrices = FishPriceService::buildGrandfatheredFishPriceMultiset(
-            $shipping->detailShippings()->get(['stockable_type', 'stockable_id', 'unit_price']),
+            $existingDetails,
             'shipping',
             $shipping->shipping_category_id !== null ? (int) $shipping->shipping_category_id : null,
             $oldDateYmd,
@@ -226,6 +233,18 @@ class ShippingController extends Controller
             (int) $data['shipping_category_id'],
             $newDateYmd,
             $grandfatheredFishPrices
+        );
+        $grandfatheredPackagePrices = PackagePriceService::buildGrandfatheredPackagePriceMultiset(
+            $existingDetails,
+            'selling_unit_price',
+            $oldDateYmd,
+            $newDateYmd
+        );
+        PackagePriceService::assertReadonlyPackagePrices(
+            $data['details'],
+            'selling_unit_price',
+            $newDateYmd,
+            $grandfatheredPackagePrices
         );
 
         // Capture old state for audit trail

@@ -293,7 +293,7 @@
                         >
                           {{
                             selectedUnitPriceSource === 'configured'
-                              ? 'mdi-tag-check-outline'
+                              ? (isSelectedUnitPriceReadonly ? 'mdi-lock-outline' : 'mdi-tag-check-outline')
                               : (selectedUnitPriceSource === 'lot_fallback' ? 'mdi-warehouse' : 'mdi-tag-outline')
                           }}
                         </v-icon>
@@ -303,7 +303,7 @@
                     <span>
                       {{
                         selectedUnitPriceSource === 'configured'
-                          ? $t('pkg_price_source_configured')
+                          ? (isSelectedUnitPriceReadonly ? $t('pkg_price_readonly_locked_hint') : $t('pkg_price_source_configured'))
                           : $t('pkg_price_source_lot_fallback')
                       }}
                     </span>
@@ -450,7 +450,7 @@
                           >
                             {{
                               getRowUnitPriceSource(row) === 'configured'
-                                ? 'mdi-tag-check-outline'
+                                ? (isRowUnitPriceReadonly(row) ? 'mdi-lock-outline' : 'mdi-tag-check-outline')
                                 : 'mdi-warehouse'
                             }}
                           </v-icon>
@@ -458,7 +458,7 @@
                         <span>
                           {{
                             getRowUnitPriceSource(row) === 'configured'
-                              ? $t('pkg_price_source_configured')
+                              ? (isRowUnitPriceReadonly(row) ? $t('pkg_price_readonly_locked_hint') : $t('pkg_price_source_configured'))
                               : $t('pkg_price_source_lot_fallback')
                           }}
                         </span>
@@ -863,6 +863,12 @@ export default {
     hasSelectedConfiguredPrice() {
       return this.selectedUnitPriceSource === 'configured';
     },
+    isSelectedUnitPriceReadonly() {
+      void this.packageTypeStore.priceVersion;
+      void this.productionDate;
+      if (!this.form.package_type_id) return false;
+      return this.isConfiguredProductionPriceReadonly(this.form.package_type_id);
+    },
     selectedEffectiveUnitPrice() {
       void this.packageTypeStore.priceVersion;
       void this.productionDate;
@@ -1100,6 +1106,22 @@ export default {
       if (resolved === null || resolved === undefined) return null;
       const num = Number(resolved);
       return Number.isFinite(num) ? num : null;
+    },
+    isConfiguredProductionPriceReadonly(pkgId) {
+      void this.packageTypeStore.priceVersion;
+      const cleanPkgId = Number(pkgId);
+      if (!Number.isFinite(cleanPkgId) || cleanPkgId <= 0) return false;
+      if (typeof this.packageTypeStore.resolvePriceRule !== 'function') return false;
+      const rule = this.packageTypeStore.resolvePriceRule(
+        cleanPkgId,
+        this.productionDate,
+        'production_unit_price'
+      );
+      return Boolean(rule?.is_readonly);
+    },
+    isRowUnitPriceReadonly(row) {
+      if (!row?.package_type_id) return false;
+      return this.isConfiguredProductionPriceReadonly(row.package_type_id);
     },
     getUnitPriceSource(pkgId, whId = null) {
       const cleanPkgId = Number(pkgId);

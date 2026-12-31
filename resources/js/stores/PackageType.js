@@ -69,6 +69,7 @@ export function normalizePriceRule(row) {
         purchase_unit_price: toNullableNumber(row.purchase_unit_price),
         selling_unit_price: toNullableNumber(row.selling_unit_price),
         production_unit_price: toNullableNumber(row.production_unit_price),
+        is_readonly: Boolean(row.is_readonly),
         notes: row.notes !== null && row.notes !== undefined ? String(row.notes) : null,
     };
 }
@@ -288,6 +289,9 @@ export const usePackageType = defineStore("PackageType", {
                 purchase: purchaseRule ? Number(purchaseRule.purchase_unit_price) : null,
                 selling: sellingRule ? Number(sellingRule.selling_unit_price) : null,
                 production: productionRule ? Number(productionRule.production_unit_price) : null,
+                purchaseIsReadonly: Boolean(purchaseRule?.is_readonly),
+                sellingIsReadonly: Boolean(sellingRule?.is_readonly),
+                productionIsReadonly: Boolean(productionRule?.is_readonly),
                 purchaseRule,
                 sellingRule,
                 productionRule,
@@ -298,11 +302,13 @@ export const usePackageType = defineStore("PackageType", {
             const fieldKey = normalizePriceField(field);
             const rule = fieldKey ? this.resolvePriceRule(packageTypeId, dateStr, fieldKey) : null;
             const expected = rule ? toNullableNumber(rule[fieldKey]) : null;
+            const is_readonly = rule ? Boolean(rule.is_readonly) : false;
             const actual = toNullableNumber(enteredUnitPrice);
 
             if (expected === null || actual === null) {
                 return {
                     expected,
+                    is_readonly,
                     mismatch: false,
                     diff: null,
                     direction: null,
@@ -319,6 +325,7 @@ export const usePackageType = defineStore("PackageType", {
 
             return {
                 expected,
+                is_readonly,
                 mismatch,
                 diff,
                 direction,

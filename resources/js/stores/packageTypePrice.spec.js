@@ -59,6 +59,7 @@ vi.mock('@/router', () => ({
 
 import {
   usePackageType,
+  normalizePriceRule,
   resetPackageTypePricesInFlight,
   round2,
 } from '@/stores/PackageType.js';
@@ -326,10 +327,11 @@ describe('usePackageType — Package Unit Price Rules & Resolvers', () => {
       direction: 'lower',
     });
 
-    // No rule for date / unknown package -> no mismatch, expected null
+    // No rule for date / unknown package -> no mismatch, expected null, is_readonly false
     const noRule = store.checkPriceMismatch(999, '2026-05-10', 'purchase_unit_price', 15);
     expect(noRule).toEqual({
       expected: null,
+      is_readonly: false,
       mismatch: false,
       diff: null,
       direction: null,
@@ -516,5 +518,182 @@ describe('usePackageType — Package Unit Price Rules & Resolvers', () => {
 
     expect(whStore.hubVersion).toBe(beforeHub + 1);
     expect(whStore.lotVersion).toBe(beforeLot + 1);
+  });
+
+  it('normalizes is_readonly cleanly across normalizePriceRule, setPrices, and patchPriceFromWs', () => {
+    expect(
+      normalizePriceRule({
+        id: 201,
+        package_type_id: 1,
+        date_start: '2026-01-01',
+        purchase_unit_price: 5.0,
+        is_readonly: true,
+      })?.is_readonly
+    ).toBe(true);
+
+    expect(
+      normalizePriceRule({
+        id: 202,
+        package_type_id: 1,
+        date_start: '2026-01-01',
+        purchase_unit_price: 5.0,
+        is_readonly: 1,
+      })?.is_readonly
+    ).toBe(true);
+
+    expect(
+      normalizePriceRule({
+        id: 203,
+        package_type_id: 1,
+        date_start: '2026-01-01',
+        purchase_unit_price: 5.0,
+        is_readonly: 0,
+      })?.is_readonly
+    ).toBe(false);
+
+    expect(
+      normalizePriceRule({
+        id: 204,
+        package_type_id: 1,
+        date_start: '2026-01-01',
+        purchase_unit_price: 5.0,
+      })?.is_readonly
+    ).toBe(false);
+
+    const store = usePackageType();
+    store.setPrices([
+      {
+        id: 210,
+        package_type_id: 6,
+        date_start: '2026-01-01',
+        date_end: null,
+        purchase_unit_price: 4.0,
+        selling_unit_price: 7.0,
+        production_unit_price: 5.0,
+        is_readonly: false,
+      },
+    ]);
+    expect(store.prices[0].is_readonly).toBe(false);
+
+    store.patchPriceFromWs('updated', 210, {
+      id: 210,
+      package_type_id: 6,
+      date_start: '2026-01-01',
+      date_end: null,
+      purchase_unit_price: 4.0,
+      selling_unit_price: 7.0,
+      production_unit_price: 5.0,
+      is_readonly: true,
+    });
+    expect(store.prices[0].is_readonly).toBe(true);
+  });
+
+  it('exposes purchaseIsReadonly, sellingIsReadonly, and productionIsReadonly per role in getCurrentPricesForPackage', () => {
+    const store = usePackageType();
+    store.setPrices([
+      {
+        id: 301,
+        package_type_id: 8,
+        date_start: '2026-01-01',
+        date_end: null,
+        purchase_unit_price: 5.0,
+        selling_unit_price: 9.0,
+        production_unit_price: 6.0,
+        is_readonly: false,
+      },
+      {
+        id: 302,
+        package_type_id: 8,
+        date_start: '2026-06-01',
+        date_end: '2026-06-30',
+        purchase_unit_price: 5.8,
+        selling_unit_price: null,
+        production_unit_price: 6.5,
+        is_readonly: true,
+      },
+    ]);
+
+    // Inside dated readonly override: purchase & production inherit from #302 (readonly), selling inherits from #301 (optional)
+    const june = store.getCurrentPricesForPackage(8, '2026-06-15');
+    expect(june.purchase).toBe(5.8);
+    expect(june.selling).toBe(9.0);
+    expect(june.production).toBe(6.5);
+    expect(june.purchaseIsReadonly).toBe(true);
+    expect(june.sellingIsReadonly).toBe(false);
+    expect(june.productionIsReadonly).toBe(true);
+
+    // Outside dated override: all roles come from ongoing optional #301
+    const july = store.getCurrentPricesForPackage(8, '2026-07-10');
+    expect(july.purchaseIsReadonly).toBe(false);
+    expect(july.sellingIsReadonly).toBe(false);
+    expect(july.productionIsReadonly).toBe(false);
+
+    // Package without rules: all readonly flags false
+    const empty = store.getCurrentPricesForPackage(999, '2026-06-15');
+    expect(empty.purchaseIsReadonly).toBe(false);
+    expect(empty.sellingIsReadonly).toBe(false);
+    expect(empty.productionIsReadonly).toBe(false);
+  });
+
+  it('returns is_readonly true/false accurately from checkPriceMismatch for match, mismatch, and null entered prices', () => {
+    const store = usePackageType();
+    store.setPrices([
+      {
+        id: 401,
+        package_type_id: 11,
+        date_start: '2026-01-01',
+        date_end: null,
+        purchase_unit_price: 10.0,
+        selling_unit_price: 14.0,
+        production_unit_price: null,
+        is_readonly: true,
+      },
+      {
+        id: 402,
+        package_type_id: 11,
+        date_start: '2026-01-01',
+        date_end: null,
+        purchase_unit_price: null,
+        selling_unit_price: null,
+        production_unit_price: 11.5,
+        is_readonly: false,
+      },
+    ]);
+
+    // Readonly exact match
+    expect(store.checkPriceMismatch(11, '2026-05-01', 'purchase_unit_price', 10.0)).toMatchObject({
+      expected: 10.0,
+      is_readonly: true,
+      mismatch: false,
+      diff: 0,
+      direction: null,
+    });
+
+    // Readonly mismatch (e.g. legacy item)
+    expect(store.checkPriceMismatch(11, '2026-05-01', 'selling_unit_price', 15.25)).toMatchObject({
+      expected: 14.0,
+      is_readonly: true,
+      mismatch: true,
+      diff: 1.25,
+      direction: 'higher',
+    });
+
+    // Readonly with null entered price still reports is_readonly: true
+    expect(store.checkPriceMismatch(11, '2026-05-01', 'purchase_unit_price', null)).toMatchObject({
+      expected: 10.0,
+      is_readonly: true,
+      mismatch: false,
+      diff: null,
+      direction: null,
+    });
+
+    // Optional rule returns is_readonly: false
+    expect(store.checkPriceMismatch(11, '2026-05-01', 'production_unit_price', 12.0)).toMatchObject({
+      expected: 11.5,
+      is_readonly: false,
+      mismatch: true,
+      diff: 0.5,
+      direction: 'higher',
+    });
   });
 });

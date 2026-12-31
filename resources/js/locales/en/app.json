@@ -7647,5 +7647,8 @@
     "fish_price_filter_module": "Filter by module",
     "fish_price_all_modules": "All modules",
     "fish_price_confirm_delete": "Delete this fish unit price rule?",
-    "fish_price_required_error": "Please enter a valid unit price"
+    "fish_price_required_error": "Please enter a valid unit price",
+    "pkg_price_mode_readonly_hint": "Auto-fills and locks the unit price input field in Charges & Shippings (cannot be modified)",
+    "pkg_price_mode_optional_hint": "Auto-fills the unit price while allowing edits; modified Charge/Shipping records display a price mismatch indicator",
+    "pkg_price_readonly_locked_hint": "Unit price is locked by Package Management configuration"
 }

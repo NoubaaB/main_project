@@ -727,10 +727,12 @@ class ShippingsDomainService
         }
 
         $grandfatheredFishPrices = [];
+        $grandfatheredPackagePrices = [];
         if ($ignoreShippingId !== null) {
             $existingShipping = Shipping::query()
                 ->whereNull('deleted_at')
                 ->find($ignoreShippingId, ['id', 'shipping_category_id', 'date']);
+            $existingDateYmd = $existingShipping?->date ? Carbon::parse($existingShipping->date)->toDateString() : null;
             $existingDetails = DetailShipping::query()
                 ->where('shipping_id', $ignoreShippingId)
                 ->whereNull('deleted_at')
@@ -739,8 +741,14 @@ class ShippingsDomainService
                 $existingDetails,
                 'shipping',
                 $existingShipping?->shipping_category_id !== null ? (int) $existingShipping->shipping_category_id : null,
-                $existingShipping?->date ? Carbon::parse($existingShipping->date)->toDateString() : null,
+                $existingDateYmd,
                 (int) $validated['shipping_category_id'],
+                $date
+            );
+            $grandfatheredPackagePrices = PackagePriceService::buildGrandfatheredPackagePriceMultiset(
+                $existingDetails,
+                'selling_unit_price',
+                $existingDateYmd,
                 $date
             );
         }
@@ -750,6 +758,12 @@ class ShippingsDomainService
             (int) $validated['shipping_category_id'],
             $date,
             $grandfatheredFishPrices
+        );
+        PackagePriceService::assertReadonlyPackagePrices(
+            $fishPriceCheckDetails,
+            'selling_unit_price',
+            $date,
+            $grandfatheredPackagePrices
         );
 
         if ($totalWeight > $maxWeight) {

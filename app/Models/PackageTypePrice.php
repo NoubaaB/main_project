@@ -27,6 +27,7 @@ class PackageTypePrice extends Model
         'purchase_unit_price',
         'selling_unit_price',
         'production_unit_price',
+        'is_readonly',
         'notes',
     ];
 
@@ -37,6 +38,11 @@ class PackageTypePrice extends Model
         'purchase_unit_price' => 'float',
         'selling_unit_price' => 'float',
         'production_unit_price' => 'float',
+        'is_readonly' => 'boolean',
+    ];
+
+    protected $attributes = [
+        'is_readonly' => false,
     ];
 
     protected $appends = ['is_ongoing'];

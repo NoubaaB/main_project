@@ -7647,5 +7647,8 @@
     "fish_price_filter_module": "Filtrer par module",
     "fish_price_all_modules": "Tous modules",
     "fish_price_confirm_delete": "Supprimer cette règle de prix unitaire ?",
-    "fish_price_required_error": "Veuillez saisir un prix unitaire valide"
+    "fish_price_required_error": "Veuillez saisir un prix unitaire valide",
+    "pkg_price_mode_readonly_hint": "Pré-remplit et verrouille le champ prix unitaire dans Charges et Expéditions (non modifiable)",
+    "pkg_price_mode_optional_hint": "Pré-remplit le prix unitaire tout en autorisant sa modification ; un indice d'écart s'affiche sur les Charges/Expéditions modifiées",
+    "pkg_price_readonly_locked_hint": "Le prix unitaire est verrouillé par la configuration Gestion des emballages"
 }

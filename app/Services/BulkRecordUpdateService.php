@@ -16,6 +16,7 @@ use App\Models\GuanoType;
 use App\Models\Origin;
 use App\Models\PackageSecondaryConfig;
 use App\Models\PackageType;
+use App\Models\PackageTypePrice;
 use App\Models\Production;
 use App\Models\ProductionCategory;
 use App\Models\Shipping;
@@ -294,6 +295,7 @@ class BulkRecordUpdateService
             'sec_configs_by_pkg' => $secConfigs ? $secConfigs->groupBy('package_type_id') : null,
             'prod_categories' => $touchesProdCategory ? ProductionCategory::all()->keyBy('id') : null,
             'fish_price_rules' => FishTypePrice::getAllRulesCached(),
+            'package_price_rules' => PackageTypePrice::getAllRulesCached(),
         ];
 
         ModelChangeObserver::withoutBroadcast(
@@ -528,7 +530,7 @@ class BulkRecordUpdateService
             }
         }
 
-        // Enforce active is_readonly FishTypePrice rules before mutating record or reversing stock
+        // Enforce active is_readonly FishTypePrice & PackageTypePrice rules before mutating record or reversing stock
         $this->assertBulkReadonlyFishPrices(
             $module,
             $cfg,
@@ -538,6 +540,16 @@ class BulkRecordUpdateService
             $matchedDetails,
             $detailOps,
             $context['fish_price_rules'] ?? null
+        );
+        $this->assertBulkReadonlyPackagePrices(
+            $module,
+            $cfg,
+            $record,
+            $recFields,
+            $mode,
+            $matchedDetails,
+            $detailOps,
+            $context['package_price_rules'] ?? null
         );
 
         $state['old_data_by_id'][$record->id] = $record->toArray();
@@ -811,6 +823,136 @@ class BulkRecordUpdateService
                 $newDateYmd,
                 $grandfathered,
                 $fishRules,
+                $errorPrefix
+            );
+        }
+    }
+
+    /**
+     * Enforce active is_readonly PackageTypePrice rules on Charge ('purchase_unit_price') and
+     * Shipping ('selling_unit_price') bulk add_line, update_matching, and parent date changes
+     * while grandfathering untouched legacy lines whose active rule ID did not change.
+     */
+    private function assertBulkReadonlyPackagePrices(
+        string $module,
+        array $cfg,
+        Model $record,
+        array $recFields,
+        ?string $mode,
+        Collection $matchedDetails,
+        ?array $detailOps,
+        ?Collection $packageRules
+    ): void {
+        $priceField = match ($module) {
+            'Charge' => 'purchase_unit_price',
+            'Shipping' => 'selling_unit_price',
+            default => null,
+        };
+        if ($priceField === null) {
+            return;
+        }
+
+        $oldDateYmd = $record->date instanceof \DateTimeInterface
+            ? $record->date->format('Y-m-d')
+            : ($record->date !== null ? substr((string) $record->date, 0, 10) : null);
+
+        $newDateYmd = array_key_exists('date', $recFields) && $recFields['date'] !== null
+            ? \Carbon\Carbon::parse((string) $recFields['date'])->toDateString()
+            : $oldDateYmd;
+
+        $dateChanged = ($oldDateYmd !== $newDateYmd);
+        $detailRelation = $cfg['detail_relation'];
+        $activeExistingDetails = $record->{$detailRelation}
+            ->filter(static fn ($d): bool => $d->deleted_at === null)
+            ->values();
+
+        if ($mode === 'add_line' && !empty($detailOps['new_detail'])) {
+            $newLine = $detailOps['new_detail'];
+            $newUnitPrice = $newLine['unit_price'] ?? null;
+            if (
+                ($newUnitPrice === null || $newUnitPrice === '')
+                && isset($newLine['weight'], $newLine['total_price'])
+                && (float) $newLine['weight'] > 0
+                && (float) $newLine['total_price'] > 0
+            ) {
+                $newUnitPrice = round((float) $newLine['total_price'] / (float) $newLine['weight'], 2);
+            }
+
+            PackagePriceService::assertReadonlyPackagePrices(
+                [[
+                    'stockable_type' => $newLine['stockable_type'] ?? null,
+                    'stockable_id' => $newLine['stockable_id'] ?? null,
+                    'unit_price' => $newUnitPrice,
+                ]],
+                $priceField,
+                $newDateYmd,
+                [],
+                $packageRules,
+                'detail_operations.new_detail'
+            );
+        }
+
+        $baseDetailUpdates = $mode === 'update_matching' ? ($detailOps['updates'] ?? []) : [];
+        $perDetailUpdates = $mode === 'update_matching' ? ($detailOps['detail_updates'] ?? []) : [];
+        $matchedById = $mode === 'update_matching' ? $matchedDetails->keyBy('id') : collect();
+
+        $detailsToCheck = [];
+        $existingForGrandfather = [];
+
+        foreach ($activeExistingDetails as $detail) {
+            $isMatched = $matchedById->has($detail->id);
+            $rowUpdates = $isMatched
+                ? array_merge($baseDetailUpdates, $perDetailUpdates[(int) $detail->id] ?? [])
+                : [];
+
+            $touchesPackageOrPrice = array_key_exists('unit_price', $rowUpdates)
+                || array_key_exists('stockable_type', $rowUpdates)
+                || array_key_exists('stockable_id', $rowUpdates);
+
+            if (!$dateChanged && !$touchesPackageOrPrice) {
+                continue;
+            }
+
+            $origType = $this->normalizeExistingMorph($detail->stockable_type);
+            $origId = $detail->stockable_id !== null ? (int) $detail->stockable_id : null;
+
+            $effType = array_key_exists('stockable_type', $rowUpdates)
+                ? ($rowUpdates['stockable_type'] !== null ? (string) $rowUpdates['stockable_type'] : '')
+                : $origType;
+            $effId = array_key_exists('stockable_id', $rowUpdates)
+                ? ($rowUpdates['stockable_id'] !== null ? (int) $rowUpdates['stockable_id'] : null)
+                : ($effType === '' ? null : $origId);
+            $effUnitPrice = array_key_exists('unit_price', $rowUpdates)
+                ? $rowUpdates['unit_price']
+                : $detail->unit_price;
+
+            $existingForGrandfather[] = $detail;
+            $detailsToCheck[] = [
+                'stockable_type' => $effType !== '' ? $effType : null,
+                'stockable_id' => $effType !== '' ? $effId : null,
+                'unit_price' => $effUnitPrice,
+            ];
+        }
+
+        if (!empty($detailsToCheck)) {
+            $grandfathered = PackagePriceService::buildGrandfatheredPackagePriceMultiset(
+                $existingForGrandfather,
+                $priceField,
+                $oldDateYmd,
+                $newDateYmd,
+                $packageRules
+            );
+
+            $errorPrefix = $mode === 'update_matching'
+                ? 'detail_operations.updates'
+                : 'fields';
+
+            PackagePriceService::assertReadonlyPackagePrices(
+                $detailsToCheck,
+                $priceField,
+                $newDateYmd,
+                $grandfathered,
+                $packageRules,
                 $errorPrefix
             );
         }

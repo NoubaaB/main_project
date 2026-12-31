@@ -252,7 +252,7 @@
                               {{ $t('fish_price_readonly_locked_chip') }}: {{ main.formatDisplayNumber(pInfo.expected) }} {{ main.currency }}
                             </v-chip>
                           </template>
-                          <span>{{ $t('fish_price_readonly_locked_hint') }}</span>
+                          <span>{{ getReadonlyLockedHint(group.category) }}</span>
                         </v-tooltip>
                       </template>
                       <template v-else-if="pInfo.mismatch">
@@ -269,7 +269,7 @@
                               {{ $t('fish_price_readonly_locked_chip') }}
                             </v-chip>
                           </template>
-                          <span>{{ $t('fish_price_readonly_locked_hint') }}</span>
+                          <span>{{ getReadonlyLockedHint(group.category) }}</span>
                         </v-tooltip>
                         <v-chip
                           size="x-small"
@@ -690,7 +690,7 @@
                       <template #activator="{ props: lockRowTip }">
                         <v-icon v-bind="lockRowTip" size="13" color="#42A5F5">mdi-lock-outline</v-icon>
                       </template>
-                      <span>{{ $t('fish_price_readonly_locked_hint') }}</span>
+                      <span>{{ getReadonlyLockedHint(group.category, item) }}</span>
                     </v-tooltip>
                   </template>
                 </div>
@@ -1312,7 +1312,7 @@ export default {
       let unitPrice = item.unit_price;
       let isAuto = false;
       let isManual = true;
-      if (category?.article_type === 'FishType' && item?.stockable_id) {
+      if (['FishType', 'PackageType'].includes(category?.article_type) && item?.stockable_id) {
         const ruleInfo = this.resolveConfiguredPriceRule(category, item.stockable_id);
         if (ruleInfo && ruleInfo.is_readonly && ruleInfo.expected !== null) {
           const hasEntered = unitPrice !== null && unitPrice !== undefined && unitPrice !== '' && Number.isFinite(Number(unitPrice));
@@ -1367,7 +1367,7 @@ export default {
           : null;
         const expected = this.resolveConfiguredPurchasePrice(stockableId);
         if (expected === null || expected === undefined) return null;
-        return { expected: Number(expected), is_readonly: false, rule };
+        return { expected: Number(expected), is_readonly: Boolean(rule?.is_readonly), rule };
       }
       if (category.article_type === 'FishType') {
         void this.fishTypeStore.priceVersion;
@@ -1382,8 +1382,12 @@ export default {
       }
       return null;
     },
+    getReadonlyLockedHint(category, item = null) {
+      const isPkg = category?.article_type === 'PackageType' || String(item?.stockable_type || '').includes('PackageType');
+      return isPkg ? this.$t('pkg_price_readonly_locked_hint') : this.$t('fish_price_readonly_locked_hint');
+    },
     isUnitPriceReadonly(category) {
-      if (!category || category.article_type !== 'FishType') return false;
+      if (!category || !['FishType', 'PackageType'].includes(category.article_type)) return false;
       const f = this.entryForms[category.id];
       if (!f || !f.stockable_id) return false;
       const ruleInfo = this.resolveConfiguredPriceRule(category, f.stockable_id);
@@ -1475,7 +1479,7 @@ export default {
           if (!res || res.expected === null || res.expected === undefined) return null;
           return {
             ...res,
-            is_readonly: false,
+            is_readonly: Boolean(res.is_readonly ?? res.rule?.is_readonly),
             mismatch: hasEntered ? Boolean(res.mismatch) : false,
             hasEntered,
           };
@@ -1522,7 +1526,7 @@ export default {
           'purchase_unit_price',
           Number(item.unit_price)
         );
-        return res ? { ...res, is_readonly: false } : null;
+        return res ? { ...res, is_readonly: Boolean(res.is_readonly ?? res.rule?.is_readonly) } : null;
       }
       if (isFish && typeof this.fishTypeStore.checkPriceMismatch === 'function') {
         const res = this.fishTypeStore.checkPriceMismatch(

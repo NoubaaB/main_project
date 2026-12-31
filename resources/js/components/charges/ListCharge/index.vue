@@ -1862,7 +1862,7 @@
                           <template #activator="{ props: lockTip }">
                             <v-icon v-bind="lockTip" size="12" color="#42A5F5">mdi-lock-outline</v-icon>
                           </template>
-                          <span>{{ $t('fish_price_readonly_locked_hint') }}</span>
+                          <span>{{ (dc.price_rule_source === 'package' || String(dc.stockable_type || '').includes('PackageType')) ? $t('pkg_price_readonly_locked_hint') : $t('fish_price_readonly_locked_hint') }}</span>
                         </v-tooltip>
                       </div>
                     </td><td>{{ main.formatDisplayNumber(dc.total_price) }}</td>

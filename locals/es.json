@@ -7647,5 +7647,8 @@
     "fish_price_filter_module": "Filtrar por módulo",
     "fish_price_all_modules": "Todos los módulos",
     "fish_price_confirm_delete": "¿Eliminar esta regla de precio unitario?",
-    "fish_price_required_error": "Ingrese un precio unitario válido"
+    "fish_price_required_error": "Ingrese un precio unitario válido",
+    "pkg_price_mode_readonly_hint": "Rellena automáticamente y bloquea el campo de precio unitario en Cargas y Envíos (no modificable)",
+    "pkg_price_mode_optional_hint": "Rellena el precio unitario permitiendo editarlo; las Cargas/Envíos modificados muestran un indicador de diferencia",
+    "pkg_price_readonly_locked_hint": "El precio unitario está bloqueado por la configuración de Gestión de embalajes"
 }

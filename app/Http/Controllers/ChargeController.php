@@ -76,11 +76,17 @@ class ChargeController extends Controller
             'detail_charge_category_id'
         );
 
+        $chargeDateYmd = \Carbon\Carbon::parse((string) $data['date'])->toDateString();
         FishPriceService::assertReadonlyFishPrices(
             $data['details'],
             'charge',
             (int) $data['charge_category_id'],
-            \Carbon\Carbon::parse((string) $data['date'])->toDateString()
+            $chargeDateYmd
+        );
+        PackagePriceService::assertReadonlyPackagePrices(
+            $data['details'],
+            'purchase_unit_price',
+            $chargeDateYmd
         );
 
         // Auto-calculate missing line item prices and defaults
@@ -259,8 +265,9 @@ class ChargeController extends Controller
         $oldDateYmd = $charge->date instanceof \DateTimeInterface
             ? $charge->date->format('Y-m-d')
             : ($charge->date !== null ? substr((string) $charge->date, 0, 10) : null);
+        $existingDetails = $charge->detailCharges()->get(['stockable_type', 'stockable_id', 'unit_price']);
         $grandfatheredFishPrices = FishPriceService::buildGrandfatheredFishPriceMultiset(
-            $charge->detailCharges()->get(['stockable_type', 'stockable_id', 'unit_price']),
+            $existingDetails,
             'charge',
             $charge->charge_category_id !== null ? (int) $charge->charge_category_id : null,
             $oldDateYmd,
@@ -273,6 +280,18 @@ class ChargeController extends Controller
             (int) $data['charge_category_id'],
             $newDateYmd,
             $grandfatheredFishPrices
+        );
+        $grandfatheredPackagePrices = PackagePriceService::buildGrandfatheredPackagePriceMultiset(
+            $existingDetails,
+            'purchase_unit_price',
+            $oldDateYmd,
+            $newDateYmd
+        );
+        PackagePriceService::assertReadonlyPackagePrices(
+            $data['details'],
+            'purchase_unit_price',
+            $newDateYmd,
+            $grandfatheredPackagePrices
         );
 
         // Auto-calculate missing line item prices and defaults
