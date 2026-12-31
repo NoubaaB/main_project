@@ -229,6 +229,9 @@ export const useAuth = defineStore("Auth", {
         this.package_type.setPrices(response.data.package_type_prices);
       }
       this.guano_type.list = response.data.guano_types;
+      if (Array.isArray(response.data.guano_type_prices)) {
+        this.guano_type.setPrices(response.data.guano_type_prices);
+      }
       this.warehouse.list = response.data.warehouses;
       this.warehouse.categories = response.data.warehouse_categories || [];
       this.charge_category.list = response.data.charge_categories;

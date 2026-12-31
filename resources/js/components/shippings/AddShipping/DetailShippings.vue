@@ -342,7 +342,7 @@
                   @input="onUnitPriceInput(group.category)"
                   @keydown.enter="onFormEnterKey(group.category)"
                 ></v-text-field>
-                <template v-if="['PackageType', 'FishType'].includes(group.category.article_type) && entryForms[group.category.id].stockable_id">
+                <template v-if="['PackageType', 'FishType', 'GuanoType'].includes(group.category.article_type) && entryForms[group.category.id].stockable_id">
                   <template v-for="pInfo in [getEntryFormPriceStatus(group.category)]" :key="'fp-wh-' + group.category.id">
                     <div v-if="pInfo && pInfo.expected !== null" class="mt-1 d-flex align-center flex-wrap ga-1">
                       <template v-if="pInfo.is_readonly && !pInfo.mismatch">
@@ -440,7 +440,7 @@
                         prepend-icon="mdi-tag-off-outline"
                         class="font-weight-medium"
                       >
-                        {{ group.category.article_type === 'FishType' ? $t('fish_price_not_configured') : $t('pkg_price_not_configured') }}
+                        {{ group.category.article_type === 'FishType' ? $t('fish_price_not_configured') : (group.category.article_type === 'GuanoType' ? $t('guano_price_not_configured') : $t('pkg_price_not_configured')) }}
                       </v-chip>
                     </div>
                   </template>
@@ -773,7 +773,7 @@
                 @input="onUnitPriceInput(group.category)"
                 @keydown.enter="onFormEnterKey(group.category)"
               ></v-text-field>
-              <template v-if="['PackageType', 'FishType'].includes(group.category.article_type) && entryForms[group.category.id].stockable_id">
+              <template v-if="['PackageType', 'FishType', 'GuanoType'].includes(group.category.article_type) && entryForms[group.category.id].stockable_id">
                 <template v-for="pInfo in [getEntryFormPriceStatus(group.category)]" :key="'fp-std-' + group.category.id">
                   <div v-if="pInfo && pInfo.expected !== null" class="mt-1 d-flex align-center flex-wrap ga-1">
                     <template v-if="pInfo.is_readonly && !pInfo.mismatch">
@@ -871,7 +871,7 @@
                       prepend-icon="mdi-tag-off-outline"
                       class="font-weight-medium"
                     >
-                      {{ group.category.article_type === 'FishType' ? $t('fish_price_not_configured') : $t('pkg_price_not_configured') }}
+                      {{ group.category.article_type === 'FishType' ? $t('fish_price_not_configured') : (group.category.article_type === 'GuanoType' ? $t('guano_price_not_configured') : $t('pkg_price_not_configured')) }}
                     </v-chip>
                   </div>
                 </template>
@@ -1193,6 +1193,7 @@ import { useAuth } from '@/stores/Auth';
 import { useWarehouse } from '@/stores/Warehouse';
 import { usePackageType } from '@/stores/PackageType';
 import { useFishType } from '@/stores/FishType';
+import { useGuanoType } from '@/stores/GuanoType';
 import LotBonSelector from '@/components/warehouses/shared/LotBonSelector.vue';
 import {
   buildGroupedWarehouseOptions,
@@ -1234,6 +1235,7 @@ export default {
     this.warehouseStore.initSync?.();
     this.packageTypeStore.ensurePricesLoaded?.();
     this.fishTypeStore.ensurePricesLoaded?.();
+    this.guanoTypeStore.ensurePricesLoaded?.();
     try {
       const raw = sessionStorage.getItem('detail_shippings_draft');
       if (raw) {
@@ -1292,6 +1294,9 @@ export default {
     'fishTypeStore.priceVersion'() {
       this._refreshAutoUnitPrices(true);
     },
+    'guanoTypeStore.priceVersion'() {
+      this._refreshAutoUnitPrices(true);
+    },
     'auth.warehouse.list': {
       handler() {
         this.syncAllDefaultWarehouses({ forcePartnerChanged: false });
@@ -1328,6 +1333,7 @@ export default {
     warehouseStore() { return useWarehouse(); },
     packageTypeStore() { return usePackageType(); },
     fishTypeStore() { return useFishType(); },
+    guanoTypeStore() { return useGuanoType(); },
     shippingCategoryId() { return this.shippingStore.shipping?.shipping_category_id ?? null; },
     shippingDate() {
       const raw = this.shippingStore.shipping?.date;
@@ -1743,7 +1749,7 @@ export default {
       let unitPrice = item.unit_price;
       let isAuto = false;
       let isManual = true;
-      if (['FishType', 'PackageType'].includes(cat?.article_type) && item?.stockable_id) {
+      if (['FishType', 'GuanoType', 'PackageType'].includes(cat?.article_type) && item?.stockable_id) {
         const ruleInfo = this.resolveConfiguredPriceRule(cat, item.stockable_id);
         if (ruleInfo && ruleInfo.is_readonly && ruleInfo.expected !== null) {
           const hasEntered = unitPrice !== null && unitPrice !== undefined && unitPrice !== '' && Number.isFinite(Number(unitPrice));
@@ -2082,7 +2088,7 @@ export default {
         if (category.article_type === 'PackageType') {
           f.package_type_id = f.stockable_id;
           this._autoFillUnitPriceForForm(category);
-        } else if (category.article_type === 'FishType') {
+        } else if (['FishType', 'GuanoType'].includes(category.article_type)) {
           this._autoFillUnitPriceForForm(category);
         }
       }
@@ -2098,7 +2104,7 @@ export default {
         if (category.article_type === 'PackageType') {
           f.package_type_id = null;
         }
-        if (['PackageType', 'FishType'].includes(category.article_type)) {
+        if (['PackageType', 'FishType', 'GuanoType'].includes(category.article_type)) {
           if (f._unit_price_auto) {
             f.unit_price = null;
             f._unit_price_auto = false;
@@ -2114,7 +2120,7 @@ export default {
       if (category.article_type === 'PackageType') {
         f.package_type_id = f.stockable_id || null;
         this._autoFillUnitPriceForForm(category);
-      } else if (category.article_type === 'FishType') {
+      } else if (['FishType', 'GuanoType'].includes(category.article_type)) {
         this._autoFillUnitPriceForForm(category);
       }
     },
@@ -2126,6 +2132,7 @@ export default {
     },
     isPriceStoreLoaded(category) {
       if (category?.article_type === 'FishType') return Boolean(this.fishTypeStore?.pricesLoaded);
+      if (category?.article_type === 'GuanoType') return Boolean(this.guanoTypeStore?.pricesLoaded);
       if (category?.article_type === 'PackageType') return Boolean(this.packageTypeStore?.pricesLoaded);
       return false;
     },
@@ -2159,14 +2166,28 @@ export default {
         if (!Number.isFinite(expected)) return null;
         return { expected, is_readonly: Boolean(rule.is_readonly), rule };
       }
+      if (category.article_type === 'GuanoType') {
+        void this.guanoTypeStore.priceVersion;
+        const ruleFn = this.guanoTypeStore.resolvePriceRule;
+        const rule = typeof ruleFn === 'function'
+          ? ruleFn.call(this.guanoTypeStore, stockableId, 'shipping', this.shippingCategoryId, this.shippingDate)
+          : null;
+        if (!rule || rule.unit_price === null || rule.unit_price === undefined || rule.unit_price === '') return null;
+        const expected = Number(rule.unit_price);
+        if (!Number.isFinite(expected)) return null;
+        return { expected, is_readonly: Boolean(rule.is_readonly), rule };
+      }
       return null;
     },
     getReadonlyLockedHint(category, item = null) {
       const isPkg = category?.article_type === 'PackageType' || String(item?.stockable_type || '').includes('PackageType');
-      return isPkg ? this.$t('pkg_price_readonly_locked_hint') : this.$t('fish_price_readonly_locked_hint');
+      if (isPkg) return this.$t('pkg_price_readonly_locked_hint');
+      const isGuano = category?.article_type === 'GuanoType' || String(item?.stockable_type || '').includes('GuanoType');
+      if (isGuano) return this.$t('guano_price_readonly_locked_hint');
+      return this.$t('fish_price_readonly_locked_hint');
     },
     isUnitPriceReadonly(category) {
-      if (!category || !['FishType', 'PackageType'].includes(category.article_type)) return false;
+      if (!category || !['FishType', 'GuanoType', 'PackageType'].includes(category.article_type)) return false;
       const f = this.entryForms[category.id];
       if (!f || !f.stockable_id) return false;
       const ruleInfo = this.resolveConfiguredPriceRule(category, f.stockable_id);
@@ -2174,7 +2195,7 @@ export default {
     },
     _autoFillUnitPriceForForm(category) {
       const f = this.entryForms[category.id];
-      if (!f || !['PackageType', 'FishType'].includes(category.article_type)) return;
+      if (!f || !['PackageType', 'FishType', 'GuanoType'].includes(category.article_type)) return;
       if (!f.stockable_id) {
         if (f._unit_price_auto) {
           f.unit_price = null;
@@ -2221,7 +2242,7 @@ export default {
     },
     _refreshAutoUnitPrices(allowInitialFill = false) {
       (this.detailCats || []).forEach(category => {
-        if (!['PackageType', 'FishType'].includes(category.article_type)) return;
+        if (!['PackageType', 'FishType', 'GuanoType'].includes(category.article_type)) return;
         const f = this.entryForms[category.id];
         if (!f || !f.stockable_id) return;
         const isUnset = f.unit_price === null || f.unit_price === undefined || f.unit_price === '';
@@ -2239,7 +2260,7 @@ export default {
       this._refreshAutoUnitPrices(allowInitialFill);
     },
     getEntryFormPriceStatus(category) {
-      if (!category || !['PackageType', 'FishType'].includes(category.article_type)) return null;
+      if (!category || !['PackageType', 'FishType', 'GuanoType'].includes(category.article_type)) return null;
       const f = this.entryForms[category.id];
       if (!f || !f.stockable_id) return null;
       const hasEntered = f.unit_price !== null && f.unit_price !== undefined && f.unit_price !== '' && Number.isFinite(Number(f.unit_price));
@@ -2278,6 +2299,24 @@ export default {
             hasEntered,
           };
         }
+      } else if (category.article_type === 'GuanoType') {
+        void this.guanoTypeStore.priceVersion;
+        if (typeof this.guanoTypeStore.checkPriceMismatch === 'function') {
+          const res = this.guanoTypeStore.checkPriceMismatch(
+            f.stockable_id,
+            'shipping',
+            this.shippingCategoryId,
+            this.shippingDate,
+            hasEntered ? Number(f.unit_price) : null
+          );
+          if (!res || res.expected === null || res.expected === undefined) return null;
+          return {
+            ...res,
+            is_readonly: Boolean(res.is_readonly ?? res.rule?.is_readonly),
+            mismatch: hasEntered ? Boolean(res.mismatch) : false,
+            hasEntered,
+          };
+        }
       }
       const ruleInfo = this.resolveConfiguredPriceRule(category, f.stockable_id);
       if (!ruleInfo || ruleInfo.expected === null) return null;
@@ -2290,9 +2329,11 @@ export default {
     getRowPriceMismatch(item, category) {
       void this.packageTypeStore.priceVersion;
       void this.fishTypeStore.priceVersion;
+      void this.guanoTypeStore.priceVersion;
       const isPkg = category?.article_type === 'PackageType' || String(item?.stockable_type || '').includes('PackageType');
       const isFish = !isPkg && (category?.article_type === 'FishType' || String(item?.stockable_type || '').includes('FishType'));
-      if ((!isPkg && !isFish) || !item?.stockable_id) return null;
+      const isGuano = !isPkg && !isFish && (category?.article_type === 'GuanoType' || String(item?.stockable_type || '').includes('GuanoType'));
+      if ((!isPkg && !isFish && !isGuano) || !item?.stockable_id) return null;
       const hasEntered = item.unit_price !== null && item.unit_price !== undefined && item.unit_price !== '' && Number.isFinite(Number(item.unit_price));
       if (!hasEntered) return null;
       if (isPkg && typeof this.packageTypeStore.checkPriceMismatch === 'function') {
@@ -2306,6 +2347,16 @@ export default {
       }
       if (isFish && typeof this.fishTypeStore.checkPriceMismatch === 'function') {
         const res = this.fishTypeStore.checkPriceMismatch(
+          item.stockable_id,
+          'shipping',
+          this.shippingCategoryId,
+          this.shippingDate,
+          Number(item.unit_price)
+        );
+        return res ? { ...res, is_readonly: Boolean(res.is_readonly ?? res.rule?.is_readonly) } : null;
+      }
+      if (isGuano && typeof this.guanoTypeStore.checkPriceMismatch === 'function') {
+        const res = this.guanoTypeStore.checkPriceMismatch(
           item.stockable_id,
           'shipping',
           this.shippingCategoryId,

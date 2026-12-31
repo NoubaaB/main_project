@@ -1873,7 +1873,7 @@
                         <template #activator="{ props: lockTip }">
                           <v-icon v-bind="lockTip" size="12" color="#4643a0">mdi-lock-outline</v-icon>
                         </template>
-                        <span>{{ (dc.price_rule_source === 'package' || String(dc.stockable_type || '').includes('PackageType')) ? $t('pkg_price_readonly_locked_hint') : $t('fish_price_readonly_locked_hint') }}</span>
+                        <span>{{ (dc.price_rule_source === 'package' || String(dc.stockable_type || '').includes('PackageType')) ? $t('pkg_price_readonly_locked_hint') : ((dc.price_rule_source === 'guano' || String(dc.stockable_type || '').includes('GuanoType')) ? $t('guano_price_readonly_locked_hint') : $t('fish_price_readonly_locked_hint')) }}</span>
                       </v-tooltip>
                     </div>
                   </td><td>{{ main.formatDisplayNumber(dc.total_price) }}</td><td>{{ dc.package_type?dc.package_type.name:'N/A' }}</td><td>{{ dc.nbr_box||'-' }}</td></tr></tbody>

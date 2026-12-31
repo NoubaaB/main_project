@@ -140,7 +140,8 @@ export default {
     fishFamilies() { return useFishFamily().list },
     fishTypeStore() { return useFishType() },
     fishTypes() { return this.fishTypeStore.list },
-    guanoTypes() { return useGuanoType().list },
+    guanoTypeStore() { return useGuanoType() },
+    guanoTypes() { return this.guanoTypeStore.list },
     packageTypeStore() { return usePackageType() },
     packageTypes() { return this.packageTypeStore.list },
     allWarehouses() { return useWarehouse().list },
@@ -157,6 +158,13 @@ export default {
       const m = new Map();
       for (const ft of (this.fishTypes || [])) {
         if (ft && ft.id != null) m.set(Number(ft.id), ft);
+      }
+      return m;
+    },
+    guanoTypeById() {
+      const m = new Map();
+      for (const gt of (this.guanoTypes || [])) {
+        if (gt && gt.id != null) m.set(Number(gt.id), gt);
       }
       return m;
     },
@@ -532,6 +540,7 @@ export default {
     useFishProcessType().ensureLoaded?.();
     this.packageTypeStore.ensurePricesLoaded?.();
     this.fishTypeStore.ensurePricesLoaded?.();
+    this.guanoTypeStore.ensurePricesLoaded?.();
     this._isActive = true;
     this._skipInitialActivated = true;
     this._captureQcLabelSnapshot();
@@ -1016,6 +1025,12 @@ export default {
       const sid = Number(dc.stockable_id ?? dc.stockable?.id ?? 0);
       return st.includes('FishType') && sid > 0;
     },
+    _isGuanoTypeDetail(dc) {
+      if (!dc) return false;
+      const st = String(dc.stockable_type || '');
+      const sid = Number(dc.stockable_id ?? dc.stockable?.id ?? 0);
+      return st.includes('GuanoType') && sid > 0;
+    },
     _resolvePackageName(dc) {
       const lang = this.currentLang || 'en';
       if (dc?.stockable && typeof dc.stockable === 'object') {
@@ -1044,6 +1059,20 @@ export default {
       }
       return '-';
     },
+    _resolveGuanoName(dc) {
+      const lang = this.currentLang || 'en';
+      if (dc?.stockable && typeof dc.stockable === 'object') {
+        const inlineName = dc.stockable[`name_${lang}`] || dc.stockable.name || dc.stockable.name_fr || dc.stockable.name_en;
+        if (inlineName) return inlineName;
+      }
+      const guanoId = Number(dc?.stockable_id ?? dc?.stockable?.id ?? 0);
+      if (guanoId > 0) {
+        const found = this.guanoTypeById.get(guanoId) || (this.guanoTypes || []).find(g => Number(g.id) === guanoId);
+        if (found) return found[`name_${lang}`] || found.name || found.name_fr || found.name_en || `#${guanoId}`;
+        return `#${guanoId}`;
+      }
+      return '-';
+    },
     formatSignedPriceDiff(diff) {
       if (diff === null || diff === undefined || !Number.isFinite(Number(diff))) return '0';
       const n = Number(diff);
@@ -1059,7 +1088,8 @@ export default {
     _getCombinedPriceVersionKey() {
       const pkgV = Number(this.packageTypeStore?.priceVersion ?? -1);
       const fishV = Number(this.fishTypeStore?.priceVersion ?? -1);
-      return `${pkgV}:${fishV}`;
+      const guanoV = Number(this.guanoTypeStore?.priceVersion ?? -1);
+      return `${pkgV}:${fishV}:${guanoV}`;
     },
     _buildPriceMismatchRowFields(record) {
       if (!this._priceLabelSnapshot) {
@@ -1071,18 +1101,22 @@ export default {
       const shippingCategoryId = record?.shipping_category_id ?? record?.shipping_category?.id ?? null;
       const pkgStore = this.packageTypeStore;
       const fishStore = this.fishTypeStore;
+      const guanoStore = this.guanoTypeStore;
       const useLivePkgStore = Boolean(pkgStore?.pricesLoaded && typeof pkgStore?.checkPriceMismatch === 'function');
       const useLiveFishStore = Boolean(fishStore?.pricesLoaded && typeof fishStore?.checkPriceMismatch === 'function');
+      const useLiveGuanoStore = Boolean(guanoStore?.pricesLoaded && typeof guanoStore?.checkPriceMismatch === 'function');
       const rawDetails = Array.isArray(record?.detail_shippings) ? record.detail_shippings : [];
       let hasConfiguredPriceLine = false;
       let packageMismatchCount = 0;
       let fishMismatchCount = 0;
+      let guanoMismatchCount = 0;
       const mismatchItems = [];
 
       const mappedDetails = rawDetails.map(dc => {
         const isPkg = this._isPackageTypeDetail(dc);
         const isFish = !isPkg && this._isFishTypeDetail(dc);
-        if (!isPkg && !isFish) return dc;
+        const isGuano = !isPkg && !isFish && this._isGuanoTypeDetail(dc);
+        if (!isPkg && !isFish && !isGuano) return dc;
 
         const stockableId = Number(dc.stockable_id ?? dc.stockable?.id ?? 0);
         const actual = dc.unit_price !== null && dc.unit_price !== undefined && dc.unit_price !== ''
@@ -1118,6 +1152,16 @@ export default {
           isReadonly = Boolean(res?.is_readonly ?? res?.rule?.is_readonly);
           ruleStart = res?.rule?.date_start || null;
           ruleEnd = res?.rule?.date_end || null;
+        } else if (isGuano && useLiveGuanoStore) {
+          const res = guanoStore.checkPriceMismatch(stockableId, 'shipping', shippingCategoryId, dateStr, actual);
+          expected = res?.expected ?? null;
+          mismatch = Boolean(res?.mismatch);
+          diff = res?.diff ?? null;
+          direction = res?.direction ?? null;
+          ruleId = res?.rule?.id ?? dc.price_rule_id ?? null;
+          isReadonly = Boolean(res?.is_readonly ?? res?.rule?.is_readonly);
+          ruleStart = res?.rule?.date_start || null;
+          ruleEnd = res?.rule?.date_end || null;
         } else {
           expected = dc.expected_unit_price != null ? Number(dc.expected_unit_price) : null;
           mismatch = Boolean(dc.price_mismatch);
@@ -1135,13 +1179,15 @@ export default {
         if (mismatch) {
           if (isPkg) packageMismatchCount++;
           else if (isFish) fishMismatchCount++;
+          else if (isGuano) guanoMismatchCount++;
           mismatchItems.push({
             detailId: dc.id ?? null,
-            articleType: isPkg ? 'PackageType' : 'FishType',
+            articleType: isPkg ? 'PackageType' : (isFish ? 'FishType' : 'GuanoType'),
             stockableId,
             packageTypeId: isPkg ? stockableId : null,
             fishTypeId: isFish ? stockableId : null,
-            name: isPkg ? this._resolvePackageName(dc) : this._resolveFishName(dc),
+            guanoTypeId: isGuano ? stockableId : null,
+            name: isPkg ? this._resolvePackageName(dc) : (isFish ? this._resolveFishName(dc) : this._resolveGuanoName(dc)),
             entered: actual,
             expected,
             diff,
@@ -1160,7 +1206,7 @@ export default {
           price_difference: diff,
           price_mismatch_direction: direction,
           price_rule_id: ruleId,
-          price_rule_source: isPkg ? 'package' : 'fish',
+          price_rule_source: isPkg ? 'package' : (isFish ? 'fish' : 'guano'),
           price_rule_is_readonly: isReadonly,
           _price_rule_start: ruleStart,
           _price_rule_end: ruleEnd,
@@ -1172,14 +1218,14 @@ export default {
       if (rawDetails.length === 0) {
         if (record?.has_price_mismatch) {
           hasMismatch = true;
-          mismatchCount = Number(record.price_mismatch_count || record.package_price_mismatch_count || record.fish_price_mismatch_count || 1);
-        } else if (record?.has_package_price_mismatch || record?.has_fish_price_mismatch) {
+          mismatchCount = Number(record.price_mismatch_count || record.package_price_mismatch_count || record.fish_price_mismatch_count || record.guano_price_mismatch_count || 1);
+        } else if (record?.has_package_price_mismatch || record?.has_fish_price_mismatch || record?.has_guano_price_mismatch) {
           hasMismatch = true;
-          mismatchCount = (Number(record.package_price_mismatch_count || 0) + Number(record.fish_price_mismatch_count || 0)) || 1;
+          mismatchCount = (Number(record.package_price_mismatch_count || 0) + Number(record.fish_price_mismatch_count || 0) + Number(record.guano_price_mismatch_count || 0)) || 1;
         }
-      } else if (!hasMismatch && !useLivePkgStore && !useLiveFishStore && (record?.has_price_mismatch || record?.has_package_price_mismatch || record?.has_fish_price_mismatch)) {
+      } else if (!hasMismatch && !useLivePkgStore && !useLiveFishStore && !useLiveGuanoStore && (record?.has_price_mismatch || record?.has_package_price_mismatch || record?.has_fish_price_mismatch || record?.has_guano_price_mismatch)) {
         hasMismatch = true;
-        mismatchCount = Number(record.price_mismatch_count || record.package_price_mismatch_count || record.fish_price_mismatch_count || 1);
+        mismatchCount = Number(record.price_mismatch_count || record.package_price_mismatch_count || record.fish_price_mismatch_count || record.guano_price_mismatch_count || 1);
       }
 
       const priceStatus = hasMismatch
@@ -1194,6 +1240,8 @@ export default {
         package_price_mismatch_count: rawDetails.length > 0 ? packageMismatchCount : Number(record?.package_price_mismatch_count || 0),
         has_fish_price_mismatch: fishMismatchCount > 0 || (rawDetails.length === 0 && Boolean(record?.has_fish_price_mismatch)),
         fish_price_mismatch_count: rawDetails.length > 0 ? fishMismatchCount : Number(record?.fish_price_mismatch_count || 0),
+        has_guano_price_mismatch: guanoMismatchCount > 0 || (rawDetails.length === 0 && Boolean(record?.has_guano_price_mismatch)),
+        guano_price_mismatch_count: rawDetails.length > 0 ? guanoMismatchCount : Number(record?.guano_price_mismatch_count || 0),
         _has_price_mismatch: hasMismatch,
         _price_mismatch_count: mismatchCount,
         _price_mismatch_items: mismatchItems,
@@ -1230,7 +1278,9 @@ export default {
             ...m,
             name: m.articleType === 'FishType'
               ? this._resolveFishName({ stockable_id: m.fishTypeId ?? m.stockableId })
-              : this._resolvePackageName({ stockable_id: m.packageTypeId ?? m.stockableId }),
+              : (m.articleType === 'GuanoType'
+                ? this._resolveGuanoName({ stockable_id: m.guanoTypeId ?? m.stockableId })
+                : this._resolvePackageName({ stockable_id: m.packageTypeId ?? m.stockableId })),
           }));
         }
       }
@@ -1425,6 +1475,21 @@ export default {
           const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
           this.showSummarySnackbar({
             title: `${this.$t('realtime_sync')}: ${this.$t('fish_price_modal_title')}`,
+            detail: this.$t(actionKey),
+          });
+        }
+      } else if (model === 'GuanoTypePrice') {
+        if (this.guanoTypeStore?.pricesLoaded) {
+          this._recomputeAllPriceMismatches();
+        } else if (this._isActive) {
+          this.fetchShippings(true);
+        } else {
+          this._wsDirty = true;
+        }
+        if (!isOwnActor && this._isActive) {
+          const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+          this.showSummarySnackbar({
+            title: `${this.$t('realtime_sync')}: ${this.$t('guano_price_modal_title')}`,
             detail: this.$t(actionKey),
           });
         }
@@ -2234,6 +2299,12 @@ export default {
       }
     },
     'fishTypeStore.priceVersion'() {
+      const vKey = this._getCombinedPriceVersionKey();
+      if (vKey !== this._lastEvaluatedPriceVersion && (this._hasLoaded || (this.shippings && this.shippings.length))) {
+        this._recomputeAllPriceMismatches();
+      }
+    },
+    'guanoTypeStore.priceVersion'() {
       const vKey = this._getCombinedPriceVersionKey();
       if (vKey !== this._lastEvaluatedPriceVersion && (this._hasLoaded || (this.shippings && this.shippings.length))) {
         this._recomputeAllPriceMismatches();

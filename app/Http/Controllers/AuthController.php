@@ -538,6 +538,12 @@ class AuthController extends Controller implements HasMiddleware
                     ->get()
                 : collect();
             $guano_types = GuanoType::all();
+            $guano_type_prices = \Illuminate\Support\Facades\Schema::hasTable('guano_type_prices')
+                ? \App\Models\GuanoTypePrice::query()
+                    ->orderBy('date_start', 'desc')
+                    ->orderBy('id', 'desc')
+                    ->get()
+                : collect();
             $warehouses = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates'])->get();
             $warehouse_categories = WarehouseCategory::all();
             $fisheries = Fishery::all();
@@ -575,6 +581,7 @@ class AuthController extends Controller implements HasMiddleware
                 "package_types" => $package_types,
                 "package_type_prices" => $package_type_prices,
                 "guano_types" => $guano_types,
+                "guano_type_prices" => $guano_type_prices,
                 "warehouses" => $warehouses,
                 "warehouse_categories" => $warehouse_categories,
                 "charge_categories" => $charge_categories,

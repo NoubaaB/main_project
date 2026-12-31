@@ -94,6 +94,8 @@ type Production {
     price_mismatch_count: Int
     has_fish_price_mismatch: Boolean
     fish_price_mismatch_count: Int
+    has_guano_price_mismatch: Boolean
+    guano_price_mismatch_count: Int
     created_at: String
     updated_at: String
 }

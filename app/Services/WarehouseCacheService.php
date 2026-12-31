@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\FishTypePrice;
 use App\Models\FishTypeWap;
+use App\Models\GuanoTypePrice;
 use App\Models\PackageTypePrice;
 use App\Support\TransactionAfterCommit;
 use Illuminate\Support\Facades\Cache;
@@ -36,6 +37,7 @@ class WarehouseCacheService
         'PackageSecondaryConfig',
         'PackageTypePrice',
         'GuanoType',
+        'GuanoTypePrice',
         'Client',
         'Supplier',
         'Charge',
@@ -76,6 +78,9 @@ class WarehouseCacheService
         if (class_exists(FishTypePrice::class)) {
             FishTypePrice::clearCachedRules();
         }
+        if (class_exists(GuanoTypePrice::class)) {
+            GuanoTypePrice::clearCachedRules();
+        }
         if (class_exists(PackageTypePrice::class)) {
             PackageTypePrice::clearCachedRules();
         }
@@ -91,6 +96,9 @@ class WarehouseCacheService
             }
             if (class_exists(FishTypePrice::class)) {
                 FishTypePrice::clearCachedRules();
+            }
+            if (class_exists(GuanoTypePrice::class)) {
+                GuanoTypePrice::clearCachedRules();
             }
             if (class_exists(PackageTypePrice::class)) {
                 PackageTypePrice::clearCachedRules();

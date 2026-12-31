@@ -57,6 +57,7 @@ class KpiCacheService
         'PackageSecondaryConfig',
         'PackageTypePrice',
         'GuanoType',
+        'GuanoTypePrice',
         'Client',
         'ClientInvoice',
         'ClientPayment',

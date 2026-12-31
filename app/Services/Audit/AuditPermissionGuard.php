@@ -152,6 +152,7 @@ class AuditPermissionGuard
         'FishTypeWap' => ['settings.fish', 'settings.manage'],
         'FishTypePrice' => ['settings.fish', 'settings.manage'],
         'GuanoType' => ['settings.guano', 'settings.manage'],
+        'GuanoTypePrice' => ['settings.guano', 'settings.manage'],
         'PackageType' => ['settings.packages', 'settings.manage'],
         'PackageTypeComponent' => ['settings.packages', 'settings.manage'],
         'PackageTypeStock' => ['settings.packages', 'settings.manage'],

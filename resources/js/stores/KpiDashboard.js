@@ -47,6 +47,7 @@ export const KPI_MODEL_PERMISSION_MAP = Object.freeze({
   PackageSecondaryConfig: ['production.view'],
   PackageTypePrice: ['production.view', 'charges.view', 'shippings.view', 'warehouses.view'],
   FishTypePrice: ['production.view', 'charges.view', 'shippings.view', 'warehouses.view'],
+  GuanoTypePrice: ['production.view', 'charges.view', 'shippings.view', 'warehouses.view'],
   Shipping: ['shippings.view'],
   DetailShipping: ['shippings.view'],
   Warehouse: ['warehouses.view'],

@@ -7650,5 +7650,17 @@
     "fish_price_required_error": "Veuillez saisir un prix unitaire valide",
     "pkg_price_mode_readonly_hint": "Pré-remplit et verrouille le champ prix unitaire dans Charges et Expéditions (non modifiable)",
     "pkg_price_mode_optional_hint": "Pré-remplit le prix unitaire tout en autorisant sa modification ; un indice d'écart s'affiche sur les Charges/Expéditions modifiées",
-    "pkg_price_readonly_locked_hint": "Le prix unitaire est verrouillé par la configuration Gestion des emballages"
+    "pkg_price_readonly_locked_hint": "Le prix unitaire est verrouillé par la configuration Gestion des emballages",
+    "guano_price_manage_action": "Prix unitaires",
+    "guano_price_modal_title": "Prix unitaires du guano",
+    "guano_price_modal_subtitle": "Configurer les prix unitaires du guano par module, catégories et mode d'application (période ou en cours)",
+    "guano_price_saved": "Règle de prix unitaire guano enregistrée",
+    "guano_price_updated": "Règle de prix unitaire guano mise à jour",
+    "guano_price_deleted": "Règle de prix unitaire guano supprimée",
+    "guano_price_not_configured": "Non configuré",
+    "guano_price_no_rules": "Aucune règle de prix unitaire configurée pour cet article guano",
+    "guano_price_readonly_locked_hint": "Le prix unitaire est verrouillé par la configuration Gestion du guano",
+    "guano_price_mode_readonly_hint": "Pré-remplit et verrouille le champ prix unitaire du guano (non modifiable dans le module)",
+    "guano_price_confirm_delete": "Supprimer cette règle de prix unitaire guano ?",
+    "guano_price_current_prices": "Prix unitaires actuels"
 }

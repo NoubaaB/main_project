@@ -140,6 +140,8 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
         price_mismatch_count
         has_fish_price_mismatch
         fish_price_mismatch_count
+        has_guano_price_mismatch
+        guano_price_mismatch_count
         detail_production_packages {
           id
           production_id
@@ -266,6 +268,8 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
         package_price_mismatch_count
         has_fish_price_mismatch
         fish_price_mismatch_count
+        has_guano_price_mismatch
+        guano_price_mismatch_count
         detail_charges {
           id
           charge_id
@@ -358,6 +362,8 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
         package_price_mismatch_count
         has_fish_price_mismatch
         fish_price_mismatch_count
+        has_guano_price_mismatch
+        guano_price_mismatch_count
         detail_shippings {
           id
           shipping_id

@@ -35,6 +35,7 @@ const BOOTSTRAP_REFERENCE_MODELS = new Set([
     'PackageType',
     'PackageTypePrice',
     'GuanoType',
+    'GuanoTypePrice',
     'ChargeCategory',
     'ProductionCategory',
     'ShippingCategory',
@@ -175,6 +176,7 @@ const MODEL_HEX_COLOR_MAP = Object.freeze({
     WarehouseTransfer: '#F9A825',
     WarehouseTransferCategory: '#F9A825',
     GuanoType: '#388E3C',
+    GuanoTypePrice: '#388E3C',
     FishTypePrice: '#1565C0',
     PackageType: '#546E7A',
     PackageTypePrice: '#546E7A',
@@ -236,6 +238,7 @@ function formatBulkSummarySnackbar(data) {
         PackageTypePrice: 'pkg_price_modal_title',
         PackageSecondaryConfig: 'secondary_packaging_config',
         GuanoType: 'guano_types',
+        GuanoTypePrice: 'guano_price_modal_title',
         ChargeCategory: 'charge_categories',
         ProductionCategory: 'production_categories',
         ShippingCategory: 'shipping_categories',
@@ -1457,6 +1460,15 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     usePackageType().patchPriceFromWs(action, recordId, recordData);
                 } catch (e) {
                     console.warn('[WebSocket] Failed to update PackageTypePrice:', e);
+                }
+                return;
+            }
+
+            if (model === 'GuanoTypePrice') {
+                try {
+                    useGuanoType().patchPriceFromWs(action, recordId, recordData);
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update GuanoTypePrice:', e);
                 }
                 return;
             }

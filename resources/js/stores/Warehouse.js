@@ -18,6 +18,7 @@ const HUB_SYNC_MODELS = new Set([
     "StockLotMovement",
     "FishTypeWap",
     "FishTypePrice",
+    "GuanoTypePrice",
     "Inventory",
     "WarehouseTransfer",
     "Charge",

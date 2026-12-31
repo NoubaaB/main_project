@@ -30,6 +30,7 @@ use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
 use App\Services\FishPriceService;
+use App\Services\GuanoPriceService;
 use App\Services\PlafondService;
 use App\Services\SecondaryPackagingService;
 use App\Services\Stock\StockLotLedgerService;
@@ -822,10 +823,12 @@ class ProductionDomainService
         }
 
         $grandfatheredFishPrices = [];
+        $grandfatheredGuanoPrices = [];
         if ($ignoreProductionId !== null) {
             $existingProduction = Production::query()
                 ->whereNull('deleted_at')
                 ->find($ignoreProductionId, ['id', 'production_category_id', 'date']);
+            $existingDateYmd = $existingProduction?->date ? Carbon::parse($existingProduction->date)->toDateString() : null;
             $existingDetails = DetailProduction::query()
                 ->where('production_id', $ignoreProductionId)
                 ->whereNull('deleted_at')
@@ -834,7 +837,15 @@ class ProductionDomainService
                 $existingDetails,
                 'production',
                 $existingProduction?->production_category_id !== null ? (int) $existingProduction->production_category_id : null,
-                $existingProduction?->date ? Carbon::parse($existingProduction->date)->toDateString() : null,
+                $existingDateYmd,
+                (int) $validated['production_category_id'],
+                $date
+            );
+            $grandfatheredGuanoPrices = GuanoPriceService::buildGrandfatheredGuanoPriceMultiset(
+                $existingDetails,
+                'production',
+                $existingProduction?->production_category_id !== null ? (int) $existingProduction->production_category_id : null,
+                $existingDateYmd,
                 (int) $validated['production_category_id'],
                 $date
             );
@@ -845,6 +856,13 @@ class ProductionDomainService
             (int) $validated['production_category_id'],
             $date,
             $grandfatheredFishPrices
+        );
+        GuanoPriceService::assertReadonlyGuanoPrices(
+            $fishPriceCheckDetails,
+            'production',
+            (int) $validated['production_category_id'],
+            $date,
+            $grandfatheredGuanoPrices
         );
 
         if ($isManualPackagingMode) {

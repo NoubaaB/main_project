@@ -7650,5 +7650,17 @@
     "fish_price_required_error": "Please enter a valid unit price",
     "pkg_price_mode_readonly_hint": "Auto-fills and locks the unit price input field in Charges & Shippings (cannot be modified)",
     "pkg_price_mode_optional_hint": "Auto-fills the unit price while allowing edits; modified Charge/Shipping records display a price mismatch indicator",
-    "pkg_price_readonly_locked_hint": "Unit price is locked by Package Management configuration"
+    "pkg_price_readonly_locked_hint": "Unit price is locked by Package Management configuration",
+    "guano_price_manage_action": "Unit Prices",
+    "guano_price_modal_title": "Guano Unit Prices",
+    "guano_price_modal_subtitle": "Configure dated or ongoing guano unit prices per module, categories, and enforcement mode",
+    "guano_price_saved": "Guano unit price rule saved",
+    "guano_price_updated": "Guano unit price rule updated",
+    "guano_price_deleted": "Guano unit price rule deleted",
+    "guano_price_not_configured": "Not configured",
+    "guano_price_no_rules": "No unit price rules configured yet for this guano article",
+    "guano_price_readonly_locked_hint": "Unit price is locked by Guano Management configuration",
+    "guano_price_mode_readonly_hint": "Auto-fills and locks the guano unit price input field (cannot be modified in the module)",
+    "guano_price_confirm_delete": "Delete this guano unit price rule?",
+    "guano_price_current_prices": "Current Unit Prices"
 }

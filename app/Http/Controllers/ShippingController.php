@@ -14,6 +14,7 @@ use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
 use App\Services\FishPriceService;
+use App\Services\GuanoPriceService;
 use App\Services\MoroccanTaxService;
 use App\Services\PackagePriceService;
 use App\Services\PlafondService;
@@ -70,6 +71,12 @@ class ShippingController extends Controller
 
         $shippingDateYmd = \Carbon\Carbon::parse((string) $data['date'])->toDateString();
         FishPriceService::assertReadonlyFishPrices(
+            $data['details'],
+            'shipping',
+            (int) $data['shipping_category_id'],
+            $shippingDateYmd
+        );
+        GuanoPriceService::assertReadonlyGuanoPrices(
             $data['details'],
             'shipping',
             (int) $data['shipping_category_id'],
@@ -233,6 +240,21 @@ class ShippingController extends Controller
             (int) $data['shipping_category_id'],
             $newDateYmd,
             $grandfatheredFishPrices
+        );
+        $grandfatheredGuanoPrices = GuanoPriceService::buildGrandfatheredGuanoPriceMultiset(
+            $existingDetails,
+            'shipping',
+            $shipping->shipping_category_id !== null ? (int) $shipping->shipping_category_id : null,
+            $oldDateYmd,
+            (int) $data['shipping_category_id'],
+            $newDateYmd
+        );
+        GuanoPriceService::assertReadonlyGuanoPrices(
+            $data['details'],
+            'shipping',
+            (int) $data['shipping_category_id'],
+            $newDateYmd,
+            $grandfatheredGuanoPrices
         );
         $grandfatheredPackagePrices = PackagePriceService::buildGrandfatheredPackagePriceMultiset(
             $existingDetails,

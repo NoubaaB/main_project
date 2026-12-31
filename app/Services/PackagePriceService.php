@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Charge;
 use App\Models\FishTypePrice;
+use App\Models\GuanoTypePrice;
 use App\Models\PackageType;
 use App\Models\PackageTypePrice;
 use App\Models\Shipping;
@@ -176,7 +177,7 @@ class PackagePriceService
     }
 
     /**
-     * Batch-hydrate dynamic unit price mismatch indicators (PackageType purchase + FishType charge)
+     * Batch-hydrate dynamic unit price mismatch indicators (PackageType purchase + FishType charge + GuanoType charge)
      * on one or many Charge models and their DetailCharge children in a single pass (zero N+1 queries).
      *
      * @param Charge|Paginator|Collection|iterable<int, Charge>|null $charges
@@ -184,7 +185,8 @@ class PackagePriceService
     public static function attachChargeMismatches(
         $charges,
         ?Collection $pkgRules = null,
-        ?Collection $fishRules = null
+        ?Collection $fishRules = null,
+        ?Collection $guanoRules = null
     ): void {
         $items = self::normalizeModelList($charges, Charge::class);
         if (empty($items)) {
@@ -201,6 +203,7 @@ class PackagePriceService
 
         $pkgRuleSet = $pkgRules ?? PackageTypePrice::getAllRulesCached();
         $fishRuleSet = $fishRules ?? FishTypePrice::getAllRulesCached();
+        $guanoRuleSet = $guanoRules ?? GuanoTypePrice::getAllRulesCached();
 
         foreach ($items as $charge) {
             $recordDate = self::normalizeDate($charge->date);
@@ -208,6 +211,7 @@ class PackagePriceService
             $details = $charge->relationLoaded('detailCharges') ? $charge->detailCharges : collect();
             $pkgMismatchCount = 0;
             $fishMismatchCount = 0;
+            $guanoMismatchCount = 0;
 
             foreach ($details as $detail) {
                 if ($detail->deleted_at !== null) {
@@ -244,6 +248,20 @@ class PackagePriceService
                     if ($check['price_mismatch']) {
                         $fishMismatchCount++;
                     }
+                } elseif (GuanoPriceService::isGuanoTypeDetail($stockableType, $stockableId)) {
+                    $check = GuanoPriceService::evaluateDetailPrice(
+                        $stockableType,
+                        $stockableId,
+                        $detail->unit_price,
+                        'charge',
+                        $categoryId,
+                        $recordDate,
+                        $guanoRuleSet
+                    );
+
+                    if ($check['price_mismatch']) {
+                        $guanoMismatchCount++;
+                    }
                 } else {
                     $check = FishPriceService::emptyCheck();
                 }
@@ -251,19 +269,20 @@ class PackagePriceService
                 self::applyDetailPriceCheck($detail, $check);
             }
 
-            $totalCount = $pkgMismatchCount + $fishMismatchCount;
+            $totalCount = $pkgMismatchCount + $fishMismatchCount + $guanoMismatchCount;
             self::applyParentMismatchSummary(
                 $charge,
                 $totalCount > 0,
                 $totalCount,
                 $pkgMismatchCount,
-                $fishMismatchCount
+                $fishMismatchCount,
+                $guanoMismatchCount
             );
         }
     }
 
     /**
-     * Batch-hydrate dynamic unit price mismatch indicators (PackageType selling + FishType shipping)
+     * Batch-hydrate dynamic unit price mismatch indicators (PackageType selling + FishType shipping + GuanoType shipping)
      * on one or many Shipping models and their DetailShipping children in a single pass (zero N+1 queries).
      *
      * @param Shipping|Paginator|Collection|iterable<int, Shipping>|null $shippings
@@ -271,7 +290,8 @@ class PackagePriceService
     public static function attachShippingMismatches(
         $shippings,
         ?Collection $pkgRules = null,
-        ?Collection $fishRules = null
+        ?Collection $fishRules = null,
+        ?Collection $guanoRules = null
     ): void {
         $items = self::normalizeModelList($shippings, Shipping::class);
         if (empty($items)) {
@@ -288,6 +308,7 @@ class PackagePriceService
 
         $pkgRuleSet = $pkgRules ?? PackageTypePrice::getAllRulesCached();
         $fishRuleSet = $fishRules ?? FishTypePrice::getAllRulesCached();
+        $guanoRuleSet = $guanoRules ?? GuanoTypePrice::getAllRulesCached();
 
         foreach ($items as $shipping) {
             $recordDate = self::normalizeDate($shipping->date);
@@ -295,6 +316,7 @@ class PackagePriceService
             $details = $shipping->relationLoaded('detailShippings') ? $shipping->detailShippings : collect();
             $pkgMismatchCount = 0;
             $fishMismatchCount = 0;
+            $guanoMismatchCount = 0;
 
             foreach ($details as $detail) {
                 if ($detail->deleted_at !== null) {
@@ -331,6 +353,20 @@ class PackagePriceService
                     if ($check['price_mismatch']) {
                         $fishMismatchCount++;
                     }
+                } elseif (GuanoPriceService::isGuanoTypeDetail($stockableType, $stockableId)) {
+                    $check = GuanoPriceService::evaluateDetailPrice(
+                        $stockableType,
+                        $stockableId,
+                        $detail->unit_price,
+                        'shipping',
+                        $categoryId,
+                        $recordDate,
+                        $guanoRuleSet
+                    );
+
+                    if ($check['price_mismatch']) {
+                        $guanoMismatchCount++;
+                    }
                 } else {
                     $check = FishPriceService::emptyCheck();
                 }
@@ -338,13 +374,14 @@ class PackagePriceService
                 self::applyDetailPriceCheck($detail, $check);
             }
 
-            $totalCount = $pkgMismatchCount + $fishMismatchCount;
+            $totalCount = $pkgMismatchCount + $fishMismatchCount + $guanoMismatchCount;
             self::applyParentMismatchSummary(
                 $shipping,
                 $totalCount > 0,
                 $totalCount,
                 $pkgMismatchCount,
-                $fishMismatchCount
+                $fishMismatchCount,
+                $guanoMismatchCount
             );
         }
     }
@@ -557,10 +594,11 @@ class PackagePriceService
         bool $hasAny,
         int $totalCount,
         int $pkgCount,
-        int $fishCount
+        int $fishCount,
+        int $guanoCount = 0
     ): void {
         if (method_exists($parent, 'setResolvedPriceMismatchSummary')) {
-            $parent->setResolvedPriceMismatchSummary($hasAny, $totalCount, $pkgCount, $fishCount);
+            $parent->setResolvedPriceMismatchSummary($hasAny, $totalCount, $pkgCount, $fishCount, $guanoCount);
             if (method_exists($parent, 'append')) {
                 $parent->append([
                     'has_price_mismatch',
@@ -569,6 +607,8 @@ class PackagePriceService
                     'package_price_mismatch_count',
                     'has_fish_price_mismatch',
                     'fish_price_mismatch_count',
+                    'has_guano_price_mismatch',
+                    'guano_price_mismatch_count',
                 ]);
             }
             return;
@@ -581,6 +621,8 @@ class PackagePriceService
             $parent->setAttribute('package_price_mismatch_count', $pkgCount);
             $parent->setAttribute('has_fish_price_mismatch', $fishCount > 0);
             $parent->setAttribute('fish_price_mismatch_count', $fishCount);
+            $parent->setAttribute('has_guano_price_mismatch', $guanoCount > 0);
+            $parent->setAttribute('guano_price_mismatch_count', $guanoCount);
         }
     }
 

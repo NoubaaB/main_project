@@ -27,6 +27,7 @@ use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
 use App\Services\FishPriceService;
+use App\Services\GuanoPriceService;
 use App\Services\MoroccanTaxService;
 use App\Services\PackagePriceService;
 use App\Services\PlafondService;
@@ -516,6 +517,7 @@ class ChargesDomainService
         }
 
         $grandfatheredFishPrices = [];
+        $grandfatheredGuanoPrices = [];
         $grandfatheredPackagePrices = [];
         if ($ignoreChargeId !== null) {
             $existingCharge = Charge::query()
@@ -527,6 +529,14 @@ class ChargesDomainService
                 ->whereNull('deleted_at')
                 ->get(['stockable_type', 'stockable_id', 'unit_price']);
             $grandfatheredFishPrices = FishPriceService::buildGrandfatheredFishPriceMultiset(
+                $existingDetails,
+                'charge',
+                $existingCharge?->charge_category_id !== null ? (int) $existingCharge->charge_category_id : null,
+                $existingDateYmd,
+                (int) $validated['charge_category_id'],
+                $date
+            );
+            $grandfatheredGuanoPrices = GuanoPriceService::buildGrandfatheredGuanoPriceMultiset(
                 $existingDetails,
                 'charge',
                 $existingCharge?->charge_category_id !== null ? (int) $existingCharge->charge_category_id : null,
@@ -547,6 +557,13 @@ class ChargesDomainService
             (int) $validated['charge_category_id'],
             $date,
             $grandfatheredFishPrices
+        );
+        GuanoPriceService::assertReadonlyGuanoPrices(
+            $fishPriceCheckDetails,
+            'charge',
+            (int) $validated['charge_category_id'],
+            $date,
+            $grandfatheredGuanoPrices
         );
         PackagePriceService::assertReadonlyPackagePrices(
             $fishPriceCheckDetails,

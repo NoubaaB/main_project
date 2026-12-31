@@ -23,6 +23,10 @@ class Production extends Model
 
     protected ?int $resolvedFishPriceMismatchCount = null;
 
+    protected ?bool $resolvedHasGuanoPriceMismatch = null;
+
+    protected ?int $resolvedGuanoPriceMismatchCount = null;
+
     protected $fillable = [
         'date',
         'total_price',
@@ -161,15 +165,21 @@ class Production extends Model
     public function setResolvedPriceMismatchSummary(
         bool $hasAny,
         int $totalCount,
-        ?int $fishCount = null
+        ?int $fishCount = null,
+        ?int $guanoCount = null
     ): void {
         $safeTotal = max(0, $totalCount);
         $safeFish = $fishCount !== null ? max(0, $fishCount) : $safeTotal;
+        $safeGuano = $guanoCount !== null ? max(0, $guanoCount) : 0;
 
-        $this->resolvedHasPriceMismatch = $hasAny || $safeTotal > 0 || $safeFish > 0;
-        $this->resolvedPriceMismatchCount = max($safeTotal, $safeFish);
+        $this->resolvedHasPriceMismatch = $hasAny || $safeTotal > 0 || ($safeFish + $safeGuano) > 0;
+        $this->resolvedPriceMismatchCount = ($fishCount !== null || $guanoCount !== null)
+            ? max($safeTotal, $safeFish + $safeGuano)
+            : $safeTotal;
         $this->resolvedHasFishPriceMismatch = $fishCount !== null ? ($safeFish > 0) : $hasAny;
         $this->resolvedFishPriceMismatchCount = $safeFish;
+        $this->resolvedHasGuanoPriceMismatch = $safeGuano > 0;
+        $this->resolvedGuanoPriceMismatchCount = $safeGuano;
     }
 
     public function clearResolvedPriceMismatchSummary(): void
@@ -178,6 +188,8 @@ class Production extends Model
         $this->resolvedPriceMismatchCount = null;
         $this->resolvedHasFishPriceMismatch = null;
         $this->resolvedFishPriceMismatchCount = null;
+        $this->resolvedHasGuanoPriceMismatch = null;
+        $this->resolvedGuanoPriceMismatchCount = null;
     }
 
     public function getHasPriceMismatchAttribute(): bool
@@ -211,6 +223,24 @@ class Production extends Model
     {
         if ($this->resolvedFishPriceMismatchCount !== null) {
             return $this->resolvedFishPriceMismatchCount;
+        }
+
+        return 0;
+    }
+
+    public function getHasGuanoPriceMismatchAttribute(): bool
+    {
+        if ($this->resolvedHasGuanoPriceMismatch !== null) {
+            return $this->resolvedHasGuanoPriceMismatch;
+        }
+
+        return false;
+    }
+
+    public function getGuanoPriceMismatchCountAttribute(): int
+    {
+        if ($this->resolvedGuanoPriceMismatchCount !== null) {
+            return $this->resolvedGuanoPriceMismatchCount;
         }
 
         return 0;

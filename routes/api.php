@@ -499,6 +499,14 @@ Route::middleware(["auth:sanctum"])->group(
         Route::post("guano-types", [App\Http\Controllers\GuanoTypeController::class, "store"])->middleware('check.permission:settings.guano|settings.manage');
         Route::put("guano-types/{guanoType}", [App\Http\Controllers\GuanoTypeController::class, "update"])->middleware('check.permission:settings.guano|settings.manage');
         Route::delete("guano-types/{guanoType}", [App\Http\Controllers\GuanoTypeController::class, "destroy"])->middleware('check.permission:settings.guano|settings.manage');
+
+        Route::get("guano-type-prices", [App\Http\Controllers\GuanoTypePriceController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.guano|settings.manage');
+        Route::get("guano-type-prices/resolve", [App\Http\Controllers\GuanoTypePriceController::class, "resolve"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.guano|settings.manage');
+        Route::get("guano-types/{guanoType}/prices", [App\Http\Controllers\GuanoTypePriceController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.guano|settings.manage');
+        Route::post("guano-type-prices", [App\Http\Controllers\GuanoTypePriceController::class, "store"])->middleware('check.permission:settings.guano|settings.manage');
+        Route::post("guano-types/{guanoType}/prices", [App\Http\Controllers\GuanoTypePriceController::class, "store"])->middleware('check.permission:settings.guano|settings.manage');
+        Route::put("guano-type-prices/{guanoTypePrice}", [App\Http\Controllers\GuanoTypePriceController::class, "update"])->middleware('check.permission:settings.guano|settings.manage');
+        Route::delete("guano-type-prices/{guanoTypePrice}", [App\Http\Controllers\GuanoTypePriceController::class, "destroy"])->middleware('check.permission:settings.guano|settings.manage');
         #endregion
     
         #region Package Types

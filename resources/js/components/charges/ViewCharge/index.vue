@@ -564,7 +564,7 @@
                   <template #activator="{ props: lockTip }">
                     <v-icon v-bind="lockTip" size="13" color="#42A5F5">mdi-lock-outline</v-icon>
                   </template>
-                  <span>{{ String(item.stockable_type || '').includes('PackageType') ? $t('pkg_price_readonly_locked_hint') : $t('fish_price_readonly_locked_hint') }}</span>
+                  <span>{{ (item.price_rule_source === 'package' || String(item.stockable_type || '').includes('PackageType')) ? $t('pkg_price_readonly_locked_hint') : ((item.price_rule_source === 'guano' || String(item.stockable_type || '').includes('GuanoType')) ? $t('guano_price_readonly_locked_hint') : $t('fish_price_readonly_locked_hint')) }}</span>
                 </v-tooltip>
               </template>
             </div>
@@ -670,6 +670,7 @@ import { useAuth } from '@/stores/Auth';
 import { useChargeCategory } from '@/stores/ChargeCategory';
 import { usePackageType } from '@/stores/PackageType';
 import { useFishType } from '@/stores/FishType';
+import { useGuanoType } from '@/stores/GuanoType';
 import mitt from '@/plugins/mitt.js';
 import { fetchSingleRecordCoalesced, extractWsPayload } from '@/utils/wsTablePatch.js';
 import AuditLogDialog from '@/components/shared/AuditLogDialog.vue';
@@ -709,6 +710,7 @@ export default {
     auth() { return useAuth(); },
     packageTypeStore() { return usePackageType(); },
     fishTypeStore() { return useFishType(); },
+    guanoTypeStore() { return useGuanoType(); },
     lang() { return this.main.lang?.code || 'en'; },
     chargeCategoryId() {
       return this.charge?.charge_category_id ?? this.charge?.charge_category?.id ?? null;
@@ -721,17 +723,23 @@ export default {
     priceMismatchItems() {
       void this.packageTypeStore.priceVersion;
       void this.fishTypeStore.priceVersion;
+      void this.guanoTypeStore.priceVersion;
       const details = this.charge?.detail_charges || [];
       const out = [];
       for (const d of details) {
         const info = this.getDetailPriceMismatch(d);
         if (!info || !info.mismatch) continue;
+        const st = String(d.stockable_type || '');
+        const articleType = st.includes('PackageType')
+          ? 'PackageType'
+          : (st.includes('GuanoType') ? 'GuanoType' : 'FishType');
         const name = d.stockable?.[`name_${this.lang}`]
           || d.stockable?.name
           || this.main.getStockableName(d.stockable_id, d.stockable_type)
           || `#${d.stockable_id}`;
         out.push({
           id: d.id,
+          articleType,
           name,
           entered: Number(d.unit_price),
           expected: info.expected,
@@ -743,8 +751,12 @@ export default {
     },
     priceMismatchCount() {
       if (this.priceMismatchItems.length > 0) return this.priceMismatchItems.length;
-      const bothLoaded = Boolean(this.packageTypeStore?.pricesLoaded && this.fishTypeStore?.pricesLoaded);
-      if (!bothLoaded) {
+      const allLoaded = Boolean(
+        this.packageTypeStore?.pricesLoaded
+        && this.fishTypeStore?.pricesLoaded
+        && this.guanoTypeStore?.pricesLoaded
+      );
+      if (!allLoaded) {
         if (this.charge?.has_price_mismatch) {
           return Number(this.charge.price_mismatch_count || 1);
         }
@@ -753,6 +765,9 @@ export default {
         }
         if (!this.fishTypeStore?.pricesLoaded && this.charge?.has_fish_price_mismatch) {
           return Number(this.charge.fish_price_mismatch_count || 1);
+        }
+        if (!this.guanoTypeStore?.pricesLoaded && this.charge?.has_guano_price_mismatch) {
+          return Number(this.charge.guano_price_mismatch_count || 1);
         }
       }
       return 0;
@@ -865,6 +880,7 @@ export default {
   mounted() {
     this.packageTypeStore.ensurePricesLoaded?.();
     this.fishTypeStore.ensurePricesLoaded?.();
+    this.guanoTypeStore.ensurePricesLoaded?.();
     this.fetchCharge();
     mitt.on('model-changed', this.onMC);
   },
@@ -887,12 +903,14 @@ export default {
     getDetailPriceMismatch(item) {
       void this.packageTypeStore.priceVersion;
       void this.fishTypeStore.priceVersion;
+      void this.guanoTypeStore.priceVersion;
       if (!item) return null;
       const st = String(item.stockable_type || '');
       const sid = Number(item.stockable_id ?? item.stockable?.id ?? 0);
       const isPkg = st.includes('PackageType') && sid > 0;
       const isFish = !isPkg && st.includes('FishType') && sid > 0;
-      if (!isPkg && !isFish) return null;
+      const isGuano = !isPkg && !isFish && st.includes('GuanoType') && sid > 0;
+      if (!isPkg && !isFish && !isGuano) return null;
       const hasEntered = item.unit_price !== null && item.unit_price !== undefined && item.unit_price !== '';
       if (isPkg && this.packageTypeStore?.pricesLoaded && typeof this.packageTypeStore?.checkPriceMismatch === 'function') {
         const res = this.packageTypeStore.checkPriceMismatch(
@@ -905,6 +923,16 @@ export default {
       }
       if (isFish && this.fishTypeStore?.pricesLoaded && typeof this.fishTypeStore?.checkPriceMismatch === 'function') {
         const res = this.fishTypeStore.checkPriceMismatch(
+          sid,
+          'charge',
+          this.chargeCategoryId,
+          this.chargeDateStr,
+          hasEntered ? Number(item.unit_price) : null
+        );
+        return res ? { ...res, is_readonly: Boolean(res.is_readonly ?? res.rule?.is_readonly) } : null;
+      }
+      if (isGuano && this.guanoTypeStore?.pricesLoaded && typeof this.guanoTypeStore?.checkPriceMismatch === 'function') {
+        const res = this.guanoTypeStore.checkPriceMismatch(
           sid,
           'charge',
           this.chargeCategoryId,
@@ -1066,6 +1094,18 @@ export default {
           const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
           this.showSummarySnackbar({
             title: `${this.$t('realtime_sync')}: ${this.$t('fish_price_modal_title')}`,
+            subtitle: this.$t(actionKey),
+          });
+        }
+        return;
+      }
+
+      if (model === 'GuanoTypePrice') {
+        await this.fetchCharge(true);
+        if (!isLocal) {
+          const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+          this.showSummarySnackbar({
+            title: `${this.$t('realtime_sync')}: ${this.$t('guano_price_modal_title')}`,
             subtitle: this.$t(actionKey),
           });
         }

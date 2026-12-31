@@ -24,6 +24,10 @@ class Charge extends Model
 
     protected ?int $resolvedFishPriceMismatchCount = null;
 
+    protected ?bool $resolvedHasGuanoPriceMismatch = null;
+
+    protected ?int $resolvedGuanoPriceMismatchCount = null;
+
     protected $fillable = [
         'date',
         'total_price',
@@ -116,20 +120,24 @@ class Charge extends Model
         bool $hasAny,
         int $totalCount,
         ?int $pkgCount = null,
-        ?int $fishCount = null
+        ?int $fishCount = null,
+        ?int $guanoCount = null
     ): void {
         $safeTotal = max(0, $totalCount);
         $safePkg = $pkgCount !== null ? max(0, $pkgCount) : $safeTotal;
         $safeFish = $fishCount !== null ? max(0, $fishCount) : 0;
+        $safeGuano = $guanoCount !== null ? max(0, $guanoCount) : 0;
 
-        $this->resolvedHasPriceMismatch = $hasAny || $safeTotal > 0 || ($safePkg + $safeFish) > 0;
-        $this->resolvedPriceMismatchCount = ($pkgCount !== null || $fishCount !== null)
-            ? max($safeTotal, $safePkg + $safeFish)
+        $this->resolvedHasPriceMismatch = $hasAny || $safeTotal > 0 || ($safePkg + $safeFish + $safeGuano) > 0;
+        $this->resolvedPriceMismatchCount = ($pkgCount !== null || $fishCount !== null || $guanoCount !== null)
+            ? max($safeTotal, $safePkg + $safeFish + $safeGuano)
             : $safeTotal;
         $this->resolvedHasPackagePriceMismatch = $pkgCount !== null ? ($safePkg > 0) : $hasAny;
         $this->resolvedPackagePriceMismatchCount = $safePkg;
         $this->resolvedHasFishPriceMismatch = $safeFish > 0;
         $this->resolvedFishPriceMismatchCount = $safeFish;
+        $this->resolvedHasGuanoPriceMismatch = $safeGuano > 0;
+        $this->resolvedGuanoPriceMismatchCount = $safeGuano;
     }
 
     public function clearResolvedPriceMismatchSummary(): void
@@ -140,6 +148,8 @@ class Charge extends Model
         $this->resolvedPackagePriceMismatchCount = null;
         $this->resolvedHasFishPriceMismatch = null;
         $this->resolvedFishPriceMismatchCount = null;
+        $this->resolvedHasGuanoPriceMismatch = null;
+        $this->resolvedGuanoPriceMismatchCount = null;
     }
 
     public function getHasPriceMismatchAttribute(): bool
@@ -191,6 +201,24 @@ class Charge extends Model
     {
         if ($this->resolvedFishPriceMismatchCount !== null) {
             return $this->resolvedFishPriceMismatchCount;
+        }
+
+        return 0;
+    }
+
+    public function getHasGuanoPriceMismatchAttribute(): bool
+    {
+        if ($this->resolvedHasGuanoPriceMismatch !== null) {
+            return $this->resolvedHasGuanoPriceMismatch;
+        }
+
+        return false;
+    }
+
+    public function getGuanoPriceMismatchCountAttribute(): int
+    {
+        if ($this->resolvedGuanoPriceMismatchCount !== null) {
+            return $this->resolvedGuanoPriceMismatchCount;
         }
 
         return 0;

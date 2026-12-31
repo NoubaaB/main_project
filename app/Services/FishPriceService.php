@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\FishType;
 use App\Models\FishTypePrice;
+use App\Models\GuanoTypePrice;
 use App\Models\Production;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -146,13 +147,16 @@ class FishPriceService
     }
 
     /**
-     * Batch-hydrate dynamic fish unit price mismatch indicators on one or many Production models
-     * and their DetailProduction children using a single cached rule lookup (zero N+1 queries).
+     * Batch-hydrate dynamic fish and guano unit price mismatch indicators on one or many Production models
+     * and their DetailProduction children in a single pass using cached rule lookups (zero N+1 queries).
      *
      * @param Production|Paginator|Collection|iterable<int, Production>|null $productions
      */
-    public static function attachProductionMismatches($productions, ?Collection $rules = null): void
-    {
+    public static function attachProductionMismatches(
+        $productions,
+        ?Collection $rules = null,
+        ?Collection $guanoRules = null
+    ): void {
         $items = self::normalizeModelList($productions, Production::class);
         if (empty($items)) {
             return;
@@ -167,6 +171,7 @@ class FishPriceService
         }
 
         $ruleSet = $rules ?? FishTypePrice::getAllRulesCached();
+        $guanoRuleSet = $guanoRules ?? GuanoTypePrice::getAllRulesCached();
 
         foreach ($items as $production) {
             $recordDate = self::normalizeDate($production->date);
@@ -175,34 +180,58 @@ class FishPriceService
                 : null;
             $details = $production->relationLoaded('detailProductions') ? $production->detailProductions : collect();
             $fishMismatchCount = 0;
+            $guanoMismatchCount = 0;
 
             foreach ($details as $detail) {
                 if ($detail->deleted_at !== null) {
                     continue;
                 }
 
-                $check = self::evaluateDetailPrice(
-                    $detail->stockable_type !== null ? (string) $detail->stockable_type : null,
-                    $detail->stockable_id !== null ? (int) $detail->stockable_id : null,
-                    $detail->unit_price,
-                    FishTypePrice::MODULE_PRODUCTION,
-                    $categoryId,
-                    $recordDate,
-                    $ruleSet
-                );
+                $stockableType = $detail->stockable_type !== null ? (string) $detail->stockable_type : null;
+                $stockableId = $detail->stockable_id !== null ? (int) $detail->stockable_id : null;
 
-                if ($check['price_mismatch']) {
-                    $fishMismatchCount++;
+                if (self::isFishTypeDetail($stockableType, $stockableId)) {
+                    $check = self::evaluateDetailPrice(
+                        $stockableType,
+                        $stockableId,
+                        $detail->unit_price,
+                        FishTypePrice::MODULE_PRODUCTION,
+                        $categoryId,
+                        $recordDate,
+                        $ruleSet
+                    );
+
+                    if ($check['price_mismatch']) {
+                        $fishMismatchCount++;
+                    }
+                } elseif (GuanoPriceService::isGuanoTypeDetail($stockableType, $stockableId)) {
+                    $check = GuanoPriceService::evaluateDetailPrice(
+                        $stockableType,
+                        $stockableId,
+                        $detail->unit_price,
+                        'production',
+                        $categoryId,
+                        $recordDate,
+                        $guanoRuleSet
+                    );
+
+                    if ($check['price_mismatch']) {
+                        $guanoMismatchCount++;
+                    }
+                } else {
+                    $check = self::emptyCheck();
                 }
 
                 self::applyDetailPriceCheck($detail, $check);
             }
 
+            $totalCount = $fishMismatchCount + $guanoMismatchCount;
             self::applyProductionMismatchSummary(
                 $production,
-                $fishMismatchCount > 0,
+                $totalCount > 0,
+                $totalCount,
                 $fishMismatchCount,
-                $fishMismatchCount
+                $guanoMismatchCount
             );
         }
     }
@@ -417,16 +446,19 @@ class FishPriceService
         object $production,
         bool $hasAny,
         int $totalCount,
-        int $fishCount
+        int $fishCount,
+        int $guanoCount = 0
     ): void {
         if (method_exists($production, 'setResolvedPriceMismatchSummary')) {
-            $production->setResolvedPriceMismatchSummary($hasAny, $totalCount, $fishCount);
+            $production->setResolvedPriceMismatchSummary($hasAny, $totalCount, $fishCount, $guanoCount);
             if (method_exists($production, 'append')) {
                 $production->append([
                     'has_price_mismatch',
                     'price_mismatch_count',
                     'has_fish_price_mismatch',
                     'fish_price_mismatch_count',
+                    'has_guano_price_mismatch',
+                    'guano_price_mismatch_count',
                 ]);
             }
             return;
@@ -437,6 +469,8 @@ class FishPriceService
             $production->setAttribute('price_mismatch_count', $totalCount);
             $production->setAttribute('has_fish_price_mismatch', $fishCount > 0);
             $production->setAttribute('fish_price_mismatch_count', $fishCount);
+            $production->setAttribute('has_guano_price_mismatch', $guanoCount > 0);
+            $production->setAttribute('guano_price_mismatch_count', $guanoCount);
         }
     }
 

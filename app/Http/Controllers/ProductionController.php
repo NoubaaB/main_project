@@ -21,6 +21,7 @@ use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
 use App\Services\FishPriceService;
+use App\Services\GuanoPriceService;
 use App\Services\PlafondService;
 use App\Services\ProductionPackagingStatisticsService;
 use App\Services\SecondaryPackagingService;
@@ -420,11 +421,18 @@ class ProductionController extends Controller
             'detail_production_category_id'
         );
 
+        $productionDateYmd = \Carbon\Carbon::parse((string) $data['date'])->toDateString();
         FishPriceService::assertReadonlyFishPrices(
             $data['details'],
             'production',
             (int) $data['production_category_id'],
-            \Carbon\Carbon::parse((string) $data['date'])->toDateString()
+            $productionDateYmd
+        );
+        GuanoPriceService::assertReadonlyGuanoPrices(
+            $data['details'],
+            'production',
+            (int) $data['production_category_id'],
+            $productionDateYmd
         );
 
         $productionCategory = ProductionCategory::find($data['production_category_id']);
@@ -624,8 +632,9 @@ class ProductionController extends Controller
         $oldDateYmd = $production->date instanceof \DateTimeInterface
             ? $production->date->format('Y-m-d')
             : ($production->date !== null ? substr((string) $production->date, 0, 10) : null);
+        $existingDetails = $production->detailProductions()->get(['stockable_type', 'stockable_id', 'unit_price']);
         $grandfatheredFishPrices = FishPriceService::buildGrandfatheredFishPriceMultiset(
-            $production->detailProductions()->get(['stockable_type', 'stockable_id', 'unit_price']),
+            $existingDetails,
             'production',
             $production->production_category_id !== null ? (int) $production->production_category_id : null,
             $oldDateYmd,
@@ -638,6 +647,21 @@ class ProductionController extends Controller
             (int) $data['production_category_id'],
             $newDateYmd,
             $grandfatheredFishPrices
+        );
+        $grandfatheredGuanoPrices = GuanoPriceService::buildGrandfatheredGuanoPriceMultiset(
+            $existingDetails,
+            'production',
+            $production->production_category_id !== null ? (int) $production->production_category_id : null,
+            $oldDateYmd,
+            (int) $data['production_category_id'],
+            $newDateYmd
+        );
+        GuanoPriceService::assertReadonlyGuanoPrices(
+            $data['details'],
+            'production',
+            (int) $data['production_category_id'],
+            $newDateYmd,
+            $grandfatheredGuanoPrices
         );
 
         $productionCategory = ProductionCategory::find($data['production_category_id']);

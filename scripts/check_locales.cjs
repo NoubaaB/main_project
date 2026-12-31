@@ -1734,6 +1734,20 @@ const keysToCheck = [
   'fish_price_all_modules',
   'fish_price_confirm_delete',
   'fish_price_required_error',
+
+  // Guano Unit Price Parameters (Charges / Production / Shipping + Categories + Readonly/Optional)
+  'guano_price_manage_action',
+  'guano_price_modal_title',
+  'guano_price_modal_subtitle',
+  'guano_price_saved',
+  'guano_price_updated',
+  'guano_price_deleted',
+  'guano_price_not_configured',
+  'guano_price_no_rules',
+  'guano_price_readonly_locked_hint',
+  'guano_price_mode_readonly_hint',
+  'guano_price_confirm_delete',
+  'guano_price_current_prices',
 ];
 
 let hasErrors = false;
