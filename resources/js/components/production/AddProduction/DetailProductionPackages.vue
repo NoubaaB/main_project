@@ -273,16 +273,41 @@
                     {{ $t('pkg_available_stock') }}: {{ main.formatDisplayNumber(selectedAvailableStock) }} {{ $t('packaging_units_unit') }}
                   </v-chip>
 
-                  <v-chip
-                    v-if="!isSelectedLotLoading"
-                    size="small"
-                    color="#546E7A"
-                    variant="tonal"
-                    class="font-weight-bold fnm-currency-num"
+                  <v-tooltip
+                    v-if="hasSelectedConfiguredPrice || !isSelectedLotLoading"
+                    location="top"
+                    :disabled="selectedUnitPriceSource === 'none'"
                   >
-                    <v-icon start size="14" color="#546E7A">mdi-tag-outline</v-icon>
-                    {{ $t('pkg_unit_price') }}: {{ main.formatDisplayNumber(selectedEffectiveUnitPrice) }} {{ main.currency }}
-                  </v-chip>
+                    <template #activator="{ props: priceSourceProps }">
+                      <v-chip
+                        v-bind="priceSourceProps"
+                        size="small"
+                        :color="selectedUnitPriceSource === 'configured' ? '#00897B' : '#546E7A'"
+                        variant="tonal"
+                        class="font-weight-bold fnm-currency-num"
+                      >
+                        <v-icon
+                          start
+                          size="14"
+                          :color="selectedUnitPriceSource === 'configured' ? '#00897B' : '#546E7A'"
+                        >
+                          {{
+                            selectedUnitPriceSource === 'configured'
+                              ? 'mdi-tag-check-outline'
+                              : (selectedUnitPriceSource === 'lot_fallback' ? 'mdi-warehouse' : 'mdi-tag-outline')
+                          }}
+                        </v-icon>
+                        {{ $t('pkg_unit_price') }}: {{ main.formatDisplayNumber(selectedEffectiveUnitPrice) }} {{ main.currency }}
+                      </v-chip>
+                    </template>
+                    <span>
+                      {{
+                        selectedUnitPriceSource === 'configured'
+                          ? $t('pkg_price_source_configured')
+                          : $t('pkg_price_source_lot_fallback')
+                      }}
+                    </span>
+                  </v-tooltip>
                 </template>
 
                 <!-- Consumed Calculation & Estimated Cost Pill -->
@@ -296,11 +321,11 @@
                     {{ main.formatDisplayNumber(form.nbr_box || 0) }} &times; {{ formatMultiplier(effectiveMultiplier) }}
                     = {{ main.formatDisplayNumber(liveConsumedPreview) }} {{ $t('packaging_units_unit') }}
                   </strong>
-                  <template v-if="form.package_type_id && !isSelectedLotLoading">
+                  <template v-if="form.package_type_id && (hasSelectedConfiguredPrice || !isSelectedLotLoading)">
                     <span class="opacity-40">|</span>
                     <span class="text-medium-emphasis">{{ $t('pkg_estimated_cost') }}:</span>
                     <strong class="text-prod fnm-currency-num">
-                      {{ main.formatDisplayNumber(liveEstimatedCost) }} {{ main.currency }}
+                      {{ main.formatDisplayNumber(selectedEstimatedCost) }} {{ main.currency }}
                     </strong>
                   </template>
                 </div>
@@ -402,26 +427,57 @@
                   </td>
                   <td class="text-right text-caption font-weight-medium fnm-currency-num" style="white-space: nowrap;">
                     <v-progress-circular
-                      v-if="isRowLotLoading(row)"
+                      v-if="isRowPriceLoading(row)"
                       indeterminate
                       size="12"
                       width="2"
                       color="#00897B"
                     />
-                    <span v-else-if="getRowUnitPrice(row) > 0">
-                      {{ main.formatDisplayNumber(getRowUnitPrice(row)) }} {{ main.currency }}
-                    </span>
+                    <div
+                      v-else-if="getRowUnitPriceSource(row) !== 'none' || getRowUnitPrice(row) > 0"
+                      class="d-inline-flex align-center justify-end ga-1"
+                    >
+                      <v-tooltip
+                        v-if="getRowUnitPriceSource(row) !== 'none'"
+                        location="top"
+                      >
+                        <template #activator="{ props: rowSrcProps }">
+                          <v-icon
+                            v-bind="rowSrcProps"
+                            size="14"
+                            :color="getRowUnitPriceSource(row) === 'configured' ? '#00897B' : '#546E7A'"
+                            class="pkg-price-source-icon"
+                          >
+                            {{
+                              getRowUnitPriceSource(row) === 'configured'
+                                ? 'mdi-tag-check-outline'
+                                : 'mdi-warehouse'
+                            }}
+                          </v-icon>
+                        </template>
+                        <span>
+                          {{
+                            getRowUnitPriceSource(row) === 'configured'
+                              ? $t('pkg_price_source_configured')
+                              : $t('pkg_price_source_lot_fallback')
+                          }}
+                        </span>
+                      </v-tooltip>
+                      <span :class="{ 'text-prod font-weight-bold': getRowUnitPriceSource(row) === 'configured' }">
+                        {{ main.formatDisplayNumber(getRowUnitPrice(row)) }} {{ main.currency }}
+                      </span>
+                    </div>
                     <span v-else class="text-medium-emphasis">—</span>
                   </td>
                   <td class="text-right text-caption font-weight-bold fnm-currency-num" style="white-space: nowrap;">
                     <v-progress-circular
-                      v-if="isRowLotLoading(row)"
+                      v-if="isRowPriceLoading(row)"
                       indeterminate
                       size="12"
                       width="2"
                       color="#00897B"
                     />
-                    <span v-else-if="getRowEstimatedCost(row) > 0" class="text-prod">
+                    <span v-else-if="getRowEstimatedCost(row) > 0 || getRowUnitPriceSource(row) === 'configured'" class="text-prod">
                       {{ main.formatDisplayNumber(getRowEstimatedCost(row)) }} {{ main.currency }}
                     </span>
                     <span v-else class="text-medium-emphasis">—</span>
@@ -569,6 +625,7 @@ import { useProduction } from '@/stores/Production';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useWarehouse, isPackagingWarehouse } from '@/stores/Warehouse';
+import { usePackageType } from '@/stores/PackageType';
 
 const STOCK_INVALIDATION_MODELS = new Set([
   'WarehouseBalance',
@@ -581,6 +638,8 @@ const STOCK_INVALIDATION_MODELS = new Set([
   'Shipping',
   'WarehouseTransfer',
   'Inventory',
+  'PackageTypePrice',
+  'PackageType',
 ]);
 
 function round2(n) {
@@ -663,7 +722,20 @@ export default {
     main() { return useMain(); },
     auth() { return useAuth(); },
     warehouseStore() { return useWarehouse(); },
+    packageTypeStore() { return usePackageType(); },
     lang() { return this.main.lang?.code || 'en'; },
+    productionDate() {
+      const raw = this.prodStore.production?.date;
+      if (!raw) return new Date().toISOString().slice(0, 10);
+      if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+        const y = raw.getFullYear();
+        const m = String(raw.getMonth() + 1).padStart(2, '0');
+        const d = String(raw.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      }
+      const str = String(raw).trim();
+      return str.length >= 10 ? str.slice(0, 10) : new Date().toISOString().slice(0, 10);
+    },
     packageRows() {
       return Array.isArray(this.prodStore.production?.package_details)
         ? this.prodStore.production.package_details
@@ -782,13 +854,29 @@ export default {
     selectedAvailableStock() {
       return Number(this.selectedLotSummary?.availableStock || 0);
     },
+    selectedUnitPriceSource() {
+      void this.packageTypeStore.priceVersion;
+      void this.productionDate;
+      if (!this.form.package_type_id) return 'none';
+      return this.getUnitPriceSource(this.form.package_type_id, this.form.warehouse_id);
+    },
+    hasSelectedConfiguredPrice() {
+      return this.selectedUnitPriceSource === 'configured';
+    },
     selectedEffectiveUnitPrice() {
+      void this.packageTypeStore.priceVersion;
+      void this.productionDate;
       if (!this.form.package_type_id) return 0;
       return this.getEffectiveUnitPrice(this.form.package_type_id, this.form.warehouse_id);
     },
-    liveEstimatedCost() {
+    selectedEstimatedCost() {
+      void this.packageTypeStore.priceVersion;
+      void this.productionDate;
       if (this.liveConsumedPreview <= 0) return 0;
       return round2(this.liveConsumedPreview * this.selectedEffectiveUnitPrice);
+    },
+    liveEstimatedCost() {
+      return this.selectedEstimatedCost;
     },
     formExceedsAvailableStock() {
       if (!this.form.package_type_id || this.liveConsumedPreview <= 0) return false;
@@ -821,9 +909,13 @@ export default {
       return pairs;
     },
     totalEstimatedCost() {
+      void this.packageTypeStore.priceVersion;
+      void this.productionDate;
       return round2(this.packageRows.reduce((s, r) => s + this.getRowEstimatedCost(r), 0));
     },
     perArticleBreakdown() {
+      void this.packageTypeStore.priceVersion;
+      void this.productionDate;
       const map = new Map();
       this.packageRows.forEach(row => {
         const pid = Number(row.package_type_id);
@@ -883,9 +975,16 @@ export default {
         this._syncEstimatedCostToStore(val);
       },
     },
+    productionDate() {
+      this._syncEstimatedCostToStore(this.totalEstimatedCost);
+    },
+    'packageTypeStore.priceVersion'() {
+      this._syncEstimatedCostToStore(this.totalEstimatedCost);
+    },
   },
   mounted() {
     this.warehouseStore.initSync?.();
+    this.packageTypeStore.ensurePricesLoaded?.();
     this._ensureStoreArray();
     if (
       this.editingIndex === null
@@ -988,9 +1087,42 @@ export default {
         this.ensureLotSummary(pkgId, whId, { force });
       });
     },
+    getConfiguredProductionPrice(pkgId) {
+      void this.packageTypeStore.priceVersion;
+      const cleanPkgId = Number(pkgId);
+      if (!Number.isFinite(cleanPkgId) || cleanPkgId <= 0) return null;
+      if (typeof this.packageTypeStore.resolveUnitPrice !== 'function') return null;
+      const resolved = this.packageTypeStore.resolveUnitPrice(
+        cleanPkgId,
+        this.productionDate,
+        'production_unit_price'
+      );
+      if (resolved === null || resolved === undefined) return null;
+      const num = Number(resolved);
+      return Number.isFinite(num) ? num : null;
+    },
+    getUnitPriceSource(pkgId, whId = null) {
+      const cleanPkgId = Number(pkgId);
+      if (!Number.isFinite(cleanPkgId) || cleanPkgId <= 0) return 'none';
+      const configured = this.getConfiguredProductionPrice(cleanPkgId);
+      if (configured !== null) return 'configured';
+      const key = this.getLotCacheKey(cleanPkgId, whId);
+      const exactPrice = Number(this.lotCache[key]?.unitPrice || 0);
+      if (exactPrice > 0) return 'lot_fallback';
+      if (whId) {
+        const allKey = this.getLotCacheKey(cleanPkgId, null);
+        const allPrice = Number(this.lotCache[allKey]?.unitPrice || 0);
+        if (allPrice > 0) return 'lot_fallback';
+      }
+      const savedPrice = Number(this.savedBreakdownUnitPriceByPkgId.get(cleanPkgId) || 0);
+      if (savedPrice > 0) return 'lot_fallback';
+      return 'none';
+    },
     getEffectiveUnitPrice(pkgId, whId = null) {
       const cleanPkgId = Number(pkgId);
-      if (!cleanPkgId) return 0;
+      if (!Number.isFinite(cleanPkgId) || cleanPkgId <= 0) return 0;
+      const configured = this.getConfiguredProductionPrice(cleanPkgId);
+      if (configured !== null) return configured;
       const key = this.getLotCacheKey(cleanPkgId, whId);
       const exactPrice = Number(this.lotCache[key]?.unitPrice || 0);
       if (exactPrice > 0) return exactPrice;
@@ -1005,6 +1137,15 @@ export default {
       if (!row?.package_type_id) return false;
       const key = this.getLotCacheKey(row.package_type_id, row.warehouse_id);
       return Boolean(this.lotLoadingKeys[key]);
+    },
+    getRowUnitPriceSource(row) {
+      if (!row?.package_type_id) return 'none';
+      return this.getUnitPriceSource(row.package_type_id, row.warehouse_id);
+    },
+    isRowPriceLoading(row) {
+      if (!row?.package_type_id) return false;
+      if (this.getRowUnitPriceSource(row) === 'configured') return false;
+      return this.isRowLotLoading(row);
     },
     getRowUnitPrice(row) {
       if (!row?.package_type_id) return 0;
@@ -1029,16 +1170,36 @@ export default {
       return null;
     },
     onModelChanged(d) {
-      const { model } = extractWsPayload(d || {});
+      const { model, action, recordId, recordData, requiresRefresh } = extractWsPayload(d || {});
       const resolvedModel = model || d?.model;
-      if (STOCK_INVALIDATION_MODELS.has(resolvedModel)) {
-        this.lotCache = {};
-        this._lotInFlight = {};
-        if (this.form.package_type_id) {
-          this.ensureLotSummary(this.form.package_type_id, this.form.warehouse_id, { force: true });
+      if (!STOCK_INVALIDATION_MODELS.has(resolvedModel)) return;
+
+      if (resolvedModel === 'PackageTypePrice') {
+        const hasRecordPayload = Boolean(
+          recordData && typeof recordData === 'object' && Object.keys(recordData).length > 0
+        );
+        if (
+          action === 'refresh'
+          || requiresRefresh
+          || !this.packageTypeStore.pricesLoaded
+          || ((action === 'created' || action === 'updated') && !hasRecordPayload)
+        ) {
+          this.packageTypeStore.ensurePricesLoaded?.(true);
+        } else if (typeof this.packageTypeStore.patchPriceFromWs === 'function') {
+          this.packageTypeStore.patchPriceFromWs(action, recordId, recordData);
         }
-        this.hydrateRowLotSummaries(this.packageRowLookupPairs, { force: true });
+        this.$nextTick(() => {
+          this._syncEstimatedCostToStore(this.totalEstimatedCost);
+        });
+        return;
       }
+
+      this.lotCache = {};
+      this._lotInFlight = {};
+      if (this.form.package_type_id) {
+        this.ensureLotSummary(this.form.package_type_id, this.form.warehouse_id, { force: true });
+      }
+      this.hydrateRowLotSummaries(this.packageRowLookupPairs, { force: true });
     },
     localizePackage(p) {
       if (!p) return '-';
@@ -1255,6 +1416,10 @@ export default {
 }
 .pkg-row-editing {
   background: rgba(0, 137, 123, 0.08);
+}
+.pkg-price-source-icon {
+  cursor: help;
+  flex-shrink: 0;
 }
 .pkg-hint-strip {
   background: rgba(0, 137, 123, 0.08);

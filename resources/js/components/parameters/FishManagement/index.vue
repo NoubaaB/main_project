@@ -101,7 +101,7 @@
             :subtitle="$t('fish_management')"
             icon="mdi-fish"
             export-filename="fish_types"
-            :actions-width="156"
+            :actions-width="192"
             :get-column-value="getTypeColumnValue"
             :get-sort-value="getTypeSortValue"
             :can-create="true"
@@ -145,8 +145,134 @@
               <v-avatar v-if="item.image" size="32" rounded="lg"><v-img :src="item.image" :alt="item.name_en" cover></v-img></v-avatar>
               <span v-else class="text-grey">-</span>
             </template>
+            <template #[`item.current_prices`]="{ item }">
+              <div
+                class="fm-current-prices-cell d-flex align-center justify-center flex-wrap ga-1"
+                role="button"
+                tabindex="0"
+                @click="openPriceDialog(item)"
+                @keydown.enter.prevent="openPriceDialog(item)"
+              >
+                <template v-if="hasAnyCurrentFishPrice(item.id)">
+                  <v-tooltip
+                    v-if="getFishCurrentPrices(item.id).charge.unit_price !== null || getFishCurrentPrices(item.id).charge.categoryRulesCount > 0"
+                    :text="buildFishPriceChipTooltip('charge', getFishCurrentPrices(item.id).charge)"
+                    location="top"
+                  >
+                    <template #activator="{ props }">
+                      <v-chip
+                        v-bind="props"
+                        size="x-small"
+                        color="#42A5F5"
+                        variant="tonal"
+                        class="fnm-currency-num font-weight-bold fm-price-chip"
+                      >
+                        <v-icon start size="12">mdi-cart-arrow-down</v-icon>
+                        <span v-if="getFishCurrentPrices(item.id).charge.unit_price !== null">
+                          {{ main.formatDisplayNumber(getFishCurrentPrices(item.id).charge.unit_price) }}
+                        </span>
+                        <v-icon
+                          v-if="getFishCurrentPrices(item.id).charge.is_readonly"
+                          size="11"
+                          class="ms-1"
+                        >mdi-lock-outline</v-icon>
+                        <span
+                          v-if="getFishCurrentPrices(item.id).charge.categoryRulesCount > 0"
+                          class="fm-cat-count-tag"
+                          :class="{ 'ms-1': getFishCurrentPrices(item.id).charge.unit_price !== null }"
+                        >{{ $t('fish_price_category_rules_badge', { count: getFishCurrentPrices(item.id).charge.categoryRulesCount }) }}</span>
+                      </v-chip>
+                    </template>
+                  </v-tooltip>
+
+                  <v-tooltip
+                    v-if="getFishCurrentPrices(item.id).production.unit_price !== null || getFishCurrentPrices(item.id).production.categoryRulesCount > 0"
+                    :text="buildFishPriceChipTooltip('production', getFishCurrentPrices(item.id).production)"
+                    location="top"
+                  >
+                    <template #activator="{ props }">
+                      <v-chip
+                        v-bind="props"
+                        size="x-small"
+                        color="#00897B"
+                        variant="tonal"
+                        class="fnm-currency-num font-weight-bold fm-price-chip"
+                      >
+                        <v-icon start size="12">mdi-factory</v-icon>
+                        <span v-if="getFishCurrentPrices(item.id).production.unit_price !== null">
+                          {{ main.formatDisplayNumber(getFishCurrentPrices(item.id).production.unit_price) }}
+                        </span>
+                        <v-icon
+                          v-if="getFishCurrentPrices(item.id).production.is_readonly"
+                          size="11"
+                          class="ms-1"
+                        >mdi-lock-outline</v-icon>
+                        <span
+                          v-if="getFishCurrentPrices(item.id).production.categoryRulesCount > 0"
+                          class="fm-cat-count-tag"
+                          :class="{ 'ms-1': getFishCurrentPrices(item.id).production.unit_price !== null }"
+                        >{{ $t('fish_price_category_rules_badge', { count: getFishCurrentPrices(item.id).production.categoryRulesCount }) }}</span>
+                      </v-chip>
+                    </template>
+                  </v-tooltip>
+
+                  <v-tooltip
+                    v-if="getFishCurrentPrices(item.id).shipping.unit_price !== null || getFishCurrentPrices(item.id).shipping.categoryRulesCount > 0"
+                    :text="buildFishPriceChipTooltip('shipping', getFishCurrentPrices(item.id).shipping)"
+                    location="top"
+                  >
+                    <template #activator="{ props }">
+                      <v-chip
+                        v-bind="props"
+                        size="x-small"
+                        color="#4643a0"
+                        variant="tonal"
+                        class="fnm-currency-num font-weight-bold fm-price-chip fm-chip-shipping"
+                      >
+                        <v-icon start size="12">mdi-truck-delivery-outline</v-icon>
+                        <span v-if="getFishCurrentPrices(item.id).shipping.unit_price !== null">
+                          {{ main.formatDisplayNumber(getFishCurrentPrices(item.id).shipping.unit_price) }}
+                        </span>
+                        <v-icon
+                          v-if="getFishCurrentPrices(item.id).shipping.is_readonly"
+                          size="11"
+                          class="ms-1"
+                        >mdi-lock-outline</v-icon>
+                        <span
+                          v-if="getFishCurrentPrices(item.id).shipping.categoryRulesCount > 0"
+                          class="fm-cat-count-tag"
+                          :class="{ 'ms-1': getFishCurrentPrices(item.id).shipping.unit_price !== null }"
+                        >{{ $t('fish_price_category_rules_badge', { count: getFishCurrentPrices(item.id).shipping.categoryRulesCount }) }}</span>
+                      </v-chip>
+                    </template>
+                  </v-tooltip>
+                </template>
+
+                <v-tooltip v-else :text="$t('fish_price_manage_action')" location="top">
+                  <template #activator="{ props }">
+                    <v-chip
+                      v-bind="props"
+                      size="x-small"
+                      color="#1565C0"
+                      variant="tonal"
+                      class="fm-price-chip fm-price-chip--empty"
+                    >
+                      <v-icon start size="12">mdi-tag-plus-outline</v-icon>
+                      {{ $t('fish_price_not_configured') }}
+                    </v-chip>
+                  </template>
+                </v-tooltip>
+              </div>
+            </template>
             <template #[`item.actions`]="{ item }">
               <div class="param-actions-cell">
+                <v-tooltip :text="$t('fish_price_manage_action')" location="top">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" icon size="28" variant="tonal" color="#1565C0" class="param-action-btn" @click="openPriceDialog(item)">
+                      <v-icon size="15">mdi-tag-multiple-outline</v-icon>
+                    </v-btn>
+                  </template>
+                </v-tooltip>
                 <v-tooltip :text="$t('wap_config')" location="top">
                   <template #activator="{ props }">
                     <v-btn v-bind="props" icon size="28" variant="tonal" color="#a21ee5" class="param-action-btn" @click="openWapDialog(item)">
@@ -853,6 +979,582 @@
       </v-card>
     </v-dialog>
 
+    <!-- ============= FISH UNIT PRICES MODAL ============= -->
+    <v-dialog v-model="priceDialog" max-width="1040" persistent scrollable>
+      <v-card class="rounded-xl overflow-hidden param-dialog-card" elevation="24">
+        <div class="fm-price-dialog-hero">
+          <div class="d-flex align-center justify-space-between w-100 pa-4 text-white">
+            <div class="d-flex align-center ga-3">
+              <div class="fm-price-hero-icon">
+                <v-icon size="24" color="white">mdi-tag-multiple-outline</v-icon>
+              </div>
+              <div>
+                <div class="text-h6 font-weight-bold" style="line-height: 1.2;">
+                  {{ $t('fish_price_modal_title') }} — {{ selectedFishLabel }}
+                </div>
+                <div class="text-caption" style="opacity: 0.85;">
+                  {{ $t('fish_price_modal_subtitle') }}
+                </div>
+              </div>
+            </div>
+            <v-btn icon="mdi-close" variant="text" size="small" class="text-white" @click="closePriceDialog" />
+          </div>
+        </div>
+
+        <v-card-text class="pa-5 param-dialog-body" style="max-height: 78vh;">
+          <!-- Live Effective Prices Snapshot Strip -->
+          <div v-if="selectedFishForPrice" class="fm-snapshot-strip rounded-xl pa-3 mb-4 d-flex flex-wrap align-center justify-space-between ga-3">
+            <div class="d-flex align-center ga-2 text-caption font-weight-bold text-medium-emphasis">
+              <v-icon size="16" color="#1565C0">mdi-check-decagram-outline</v-icon>
+              <span>{{ $t('fish_price_current_prices') }}</span>
+            </div>
+            <div class="d-flex flex-wrap align-center ga-2">
+              <v-chip size="small" color="#42A5F5" variant="tonal" class="fnm-currency-num font-weight-bold">
+                <v-icon start size="14">mdi-cart-arrow-down</v-icon>
+                {{ $t('fish_price_module_charge') }}:
+                <span class="ms-1">
+                  {{ selectedCurrentFishPrices.charge.unit_price !== null ? main.formatDisplayNumber(selectedCurrentFishPrices.charge.unit_price) + ' ' + currencyLabel : $t('fish_price_not_configured') }}
+                </span>
+                <v-icon v-if="selectedCurrentFishPrices.charge.is_readonly" size="13" class="ms-1">mdi-lock-outline</v-icon>
+                <span v-if="selectedCurrentFishPrices.charge.categoryRulesCount > 0" class="fm-cat-count-tag ms-1">
+                  {{ $t('fish_price_category_rules_badge', { count: selectedCurrentFishPrices.charge.categoryRulesCount }) }}
+                </span>
+              </v-chip>
+
+              <v-chip size="small" color="#00897B" variant="tonal" class="fnm-currency-num font-weight-bold">
+                <v-icon start size="14">mdi-factory</v-icon>
+                {{ $t('fish_price_module_production') }}:
+                <span class="ms-1">
+                  {{ selectedCurrentFishPrices.production.unit_price !== null ? main.formatDisplayNumber(selectedCurrentFishPrices.production.unit_price) + ' ' + currencyLabel : $t('fish_price_not_configured') }}
+                </span>
+                <v-icon v-if="selectedCurrentFishPrices.production.is_readonly" size="13" class="ms-1">mdi-lock-outline</v-icon>
+                <span v-if="selectedCurrentFishPrices.production.categoryRulesCount > 0" class="fm-cat-count-tag ms-1">
+                  {{ $t('fish_price_category_rules_badge', { count: selectedCurrentFishPrices.production.categoryRulesCount }) }}
+                </span>
+              </v-chip>
+
+              <v-chip size="small" color="#4643a0" variant="tonal" class="fnm-currency-num font-weight-bold fm-chip-shipping">
+                <v-icon start size="14">mdi-truck-delivery-outline</v-icon>
+                {{ $t('fish_price_module_shipping') }}:
+                <span class="ms-1">
+                  {{ selectedCurrentFishPrices.shipping.unit_price !== null ? main.formatDisplayNumber(selectedCurrentFishPrices.shipping.unit_price) + ' ' + currencyLabel : $t('fish_price_not_configured') }}
+                </span>
+                <v-icon v-if="selectedCurrentFishPrices.shipping.is_readonly" size="13" class="ms-1">mdi-lock-outline</v-icon>
+                <span v-if="selectedCurrentFishPrices.shipping.categoryRulesCount > 0" class="fm-cat-count-tag ms-1">
+                  {{ $t('fish_price_category_rules_badge', { count: selectedCurrentFishPrices.shipping.categoryRulesCount }) }}
+                </span>
+              </v-chip>
+            </div>
+          </div>
+
+          <!-- Rule Form Card (AddCharge-style inputs) -->
+          <v-card variant="outlined" class="rounded-xl pa-4 mb-4 fm-price-form-card">
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+              <div class="text-subtitle-2 font-weight-bold d-flex align-center fm-accent-text">
+                <v-icon size="18" :color="activeModuleColor" class="mr-1">
+                  {{ editingPriceRule ? 'mdi-pencil-outline' : 'mdi-plus-circle-outline' }}
+                </v-icon>
+                {{ editingPriceRule ? ($t('edit') + ' • ' + $t('fish_price_modal_title')) : $t('fish_price_modal_title') }}
+              </div>
+              <div class="d-flex align-center flex-wrap ga-2">
+                <v-chip
+                  size="x-small"
+                  :color="activeModuleColor"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">{{ priceForm.category_ids.length ? 'mdi-shape-outline' : 'mdi-earth' }}</v-icon>
+                  {{ priceForm.category_ids.length ? $t('fish_price_scope_categories') : $t('fish_price_scope_global') }}
+                </v-chip>
+                <v-chip
+                  size="x-small"
+                  :color="priceForm.is_readonly ? '#1565C0' : '#F59E0B'"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">{{ priceForm.is_readonly ? 'mdi-lock-outline' : 'mdi-pencil-outline' }}</v-icon>
+                  {{ priceForm.is_readonly ? $t('fish_price_mode_readonly') : $t('fish_price_mode_optional') }}
+                </v-chip>
+                <v-chip
+                  size="x-small"
+                  :color="priceForm.period_mode === 'ongoing' ? 'success' : '#1565C0'"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">{{ priceForm.period_mode === 'ongoing' ? 'mdi-infinity' : 'mdi-calendar-range' }}</v-icon>
+                  {{ priceForm.period_mode === 'ongoing' ? $t('ongoing') : $t('wap_dated_badge') }}
+                </v-chip>
+              </div>
+            </div>
+
+            <v-alert
+              v-if="priceFormError"
+              type="error"
+              variant="tonal"
+              density="compact"
+              rounded="lg"
+              closable
+              class="mb-3 text-caption"
+              @click:close="priceFormError = ''"
+            >
+              {{ priceFormError }}
+            </v-alert>
+
+            <v-row dense>
+              <!-- 1. Module Selector -->
+              <v-col cols="12" class="mb-2">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                  <div class="text-caption font-weight-bold fm-accent-text d-flex align-center">
+                    <v-icon size="15" :color="activeModuleColor" class="mr-1">mdi-view-grid-outline</v-icon>
+                    {{ $t('fish_price_module') }} *
+                  </div>
+                  <SegmentedPillToggle
+                    v-model="priceForm.module"
+                    size="small"
+                    :color="activeModuleColor"
+                    :items="[
+                      { value: 'charge', label: $t('fish_price_module_charge'), icon: 'mdi-cart-arrow-down' },
+                      { value: 'production', label: $t('fish_price_module_production'), icon: 'mdi-factory' },
+                      { value: 'shipping', label: $t('fish_price_module_shipping'), icon: 'mdi-truck-delivery-outline' }
+                    ]"
+                    @update:modelValue="onPriceModuleChange"
+                  />
+                </div>
+              </v-col>
+
+              <!-- 2. Module Categories Multi-Select -->
+              <v-col cols="12" sm="8">
+                <v-autocomplete
+                  v-model="priceForm.category_ids"
+                  :items="activeModuleCategoryOptions"
+                  item-title="label"
+                  item-value="id"
+                  :label="$t('fish_price_categories')"
+                  :placeholder="$t('fish_price_all_categories')"
+                  :hint="$t('fish_price_categories_hint')"
+                  persistent-hint
+                  prepend-inner-icon="mdi-shape-outline"
+                  variant="outlined"
+                  density="compact"
+                  rounded
+                  multiple
+                  chips
+                  closable-chips
+                  clearable
+                  :color="activeModuleColor"
+                  class="mb-2"
+                >
+                  <template #chip="{ props, item }">
+                    <v-chip
+                      v-bind="props"
+                      size="small"
+                      :color="activeModuleColor"
+                      variant="tonal"
+                      class="font-weight-medium"
+                    >
+                      {{ item.title }}
+                    </v-chip>
+                  </template>
+                </v-autocomplete>
+              </v-col>
+
+              <!-- 3. Unit Price -->
+              <v-col cols="12" sm="4">
+                <v-text-field
+                  v-model="priceForm.unit_price"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  :label="$t('unit_price') + ' *'"
+                  :suffix="currencyLabel"
+                  prepend-inner-icon="mdi-cash"
+                  variant="outlined"
+                  density="compact"
+                  rounded
+                  clearable
+                  :color="activeModuleColor"
+                  hide-details="auto"
+                  class="mb-2"
+                  @update:modelValue="priceFormError = ''"
+                ></v-text-field>
+              </v-col>
+
+              <!-- 4. Enforcement Mode (Optional vs Readonly) -->
+              <v-col cols="12" class="mt-1 mb-2">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <div class="text-caption font-weight-bold fm-accent-text d-flex align-center">
+                    <v-icon size="15" :color="priceForm.is_readonly ? '#1565C0' : '#F59E0B'" class="mr-1">
+                      {{ priceForm.is_readonly ? 'mdi-lock-outline' : 'mdi-shield-edit-outline' }}
+                    </v-icon>
+                    {{ $t('fish_price_enforcement_mode') }}
+                  </div>
+                  <SegmentedPillToggle
+                    v-model="priceForm.is_readonly"
+                    size="small"
+                    :color="priceForm.is_readonly ? '#1565C0' : '#F59E0B'"
+                    :items="[
+                      { value: false, label: $t('fish_price_mode_optional'), icon: 'mdi-pencil-outline' },
+                      { value: true, label: $t('fish_price_mode_readonly'), icon: 'mdi-lock-outline' }
+                    ]"
+                  />
+                </div>
+                <div
+                  class="fm-enforcement-hint rounded-lg px-3 py-2 d-flex align-center ga-2 text-caption"
+                  :class="priceForm.is_readonly ? 'fm-enforcement-hint--readonly' : 'fm-enforcement-hint--optional'"
+                >
+                  <v-icon size="16" :color="priceForm.is_readonly ? '#1565C0' : '#F59E0B'">
+                    {{ priceForm.is_readonly ? 'mdi-lock-outline' : 'mdi-information-outline' }}
+                  </v-icon>
+                  <span>{{ priceForm.is_readonly ? $t('fish_price_mode_readonly_hint') : $t('fish_price_mode_optional_hint') }}</span>
+                </div>
+              </v-col>
+
+              <!-- 5. Duration Mode & VCalendar -->
+              <v-col cols="12" class="mt-1">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <div class="text-caption font-weight-bold fm-accent-text d-flex align-center">
+                    <v-icon size="15" :color="activeModuleColor" class="mr-1">mdi-calendar-clock-outline</v-icon>
+                    {{ $t('wap_duration_mode') }}
+                  </div>
+                  <SegmentedPillToggle
+                    v-model="priceForm.period_mode"
+                    size="small"
+                    :color="activeModuleColor"
+                    :items="[
+                      { value: 'ongoing', label: $t('wap_ongoing_label'), icon: 'mdi-infinity' },
+                      { value: 'date_range', label: $t('wap_dated_range_label'), icon: 'mdi-calendar-range' }
+                    ]"
+                  />
+                </div>
+
+                <!-- VCalendar DatePicker (CLAUDE.md Rule 4: indigo/teal/purple — ZERO literal blue) -->
+                <DatePicker
+                  v-if="priceForm.period_mode === 'date_range'"
+                  v-model.range="priceDateRangeVC"
+                  expanded
+                  :is-dark="main.is_dark"
+                  :locale="main.lang?.short || 'en'"
+                  mode="date"
+                  :color="priceCalendarColor"
+                  class="rounded-lg mb-2"
+                />
+                <DatePicker
+                  v-else
+                  v-model="priceSingleDateVC"
+                  expanded
+                  :is-dark="main.is_dark"
+                  :locale="main.lang?.short || 'en'"
+                  mode="date"
+                  :color="priceCalendarColor"
+                  class="rounded-lg mb-2"
+                />
+
+                <!-- Formatted Start / End Chip Preview -->
+                <div class="d-flex align-center flex-wrap ga-3 text-caption mt-2 mb-2">
+                  <v-chip size="small" :color="activeModuleColor" variant="tonal" class="font-weight-bold fnm-currency-num">
+                    <v-icon start size="14">mdi-calendar-start</v-icon>
+                    {{ $t('date_start') }}: {{ priceStartDateDisplay }}
+                  </v-chip>
+                  <v-icon size="14" :color="activeModuleColor">mdi-arrow-right</v-icon>
+                  <v-chip
+                    size="small"
+                    :color="priceForm.period_mode === 'ongoing' ? 'success' : activeModuleColor"
+                    variant="tonal"
+                    class="font-weight-bold fnm-currency-num"
+                  >
+                    <v-icon start size="14">{{ priceForm.period_mode === 'ongoing' ? 'mdi-infinity' : 'mdi-calendar-end' }}</v-icon>
+                    {{ $t('date_end') }}: {{ priceEndDateDisplay }}
+                  </v-chip>
+                </div>
+              </v-col>
+
+              <!-- 6. Optional Notes -->
+              <v-col cols="12" class="mt-1">
+                <v-text-field
+                  v-model="priceForm.notes"
+                  :label="$t('notes')"
+                  prepend-inner-icon="mdi-note-text-outline"
+                  variant="outlined"
+                  density="compact"
+                  rounded
+                  clearable
+                  :color="activeModuleColor"
+                  maxlength="500"
+                  counter="500"
+                  hide-details="auto"
+                  class="mb-2"
+                ></v-text-field>
+              </v-col>
+
+              <!-- Form Submit / Reset Actions -->
+              <v-col cols="12" class="d-flex align-center justify-end mt-2 ga-2">
+                <v-btn
+                  v-if="editingPriceRule"
+                  variant="tonal"
+                  color="red-lighten-1"
+                  rounded="lg"
+                  size="small"
+                  class="text-capitalize"
+                  @click="resetPriceForm"
+                >
+                  {{ $t('cancel') }}
+                </v-btn>
+                <v-btn
+                  :color="activeModuleColor"
+                  variant="flat"
+                  rounded="lg"
+                  size="small"
+                  :loading="savingPriceRule"
+                  prepend-icon="mdi-check"
+                  class="text-white text-capitalize font-weight-bold"
+                  @click="savePriceRule"
+                >
+                  {{ editingPriceRule ? $t('update') : $t('save') }}
+                </v-btn>
+              </v-col>
+            </v-row>
+          </v-card>
+
+          <!-- Price History Table Header + Module Filter -->
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+            <div class="text-subtitle-2 font-weight-bold d-flex align-center ga-2">
+              <v-icon size="18" color="#1565C0">mdi-history</v-icon>
+              <span>{{ $t('price_history') }}</span>
+            </div>
+            <div class="d-flex align-center flex-wrap ga-2">
+              <span class="text-caption text-medium-emphasis">{{ $t('fish_price_filter_module') }}:</span>
+              <SegmentedPillToggle
+                v-model="priceModuleFilter"
+                size="x-small"
+                color="#1565C0"
+                :items="[
+                  { value: 'all', label: $t('fish_price_all_modules'), badge: priceRulesList.length },
+                  { value: 'charge', label: $t('fish_price_module_charge'), icon: 'mdi-cart-arrow-down' },
+                  { value: 'production', label: $t('fish_price_module_production'), icon: 'mdi-factory' },
+                  { value: 'shipping', label: $t('fish_price_module_shipping'), icon: 'mdi-truck-delivery-outline' }
+                ]"
+              />
+            </div>
+          </div>
+
+          <ErpDataTable
+            table-key="param_fish_type_prices"
+            :items="filteredPriceRulesList"
+            :headers="priceHeaders"
+            :loading="loadingPriceRules"
+            color="#1565C0"
+            :title="$t('price_history')"
+            :subtitle="selectedFishLabel"
+            icon="mdi-tag-multiple-outline"
+            export-filename="fish_type_prices"
+            :fullscreen-in-dialog="true"
+            max-height="360px"
+            :actions-width="100"
+            :get-column-value="getPriceRuleColumnValue"
+            :get-sort-value="getPriceRuleSortValue"
+            :can-create="false"
+            empty-icon="mdi-tag-off-outline"
+            :empty-title="$t('fish_price_no_rules')"
+          >
+            <template #[`item.module`]="{ item }">
+              <v-chip
+                size="x-small"
+                :color="getModuleColor(item.module)"
+                variant="tonal"
+                class="font-weight-bold"
+                :class="{ 'fm-chip-shipping': item.module === 'shipping' }"
+              >
+                <v-icon start size="12">{{ getModuleIcon(item.module) }}</v-icon>
+                {{ getModuleLabel(item.module) }}
+              </v-chip>
+            </template>
+
+            <template #[`item.categories`]="{ item }">
+              <div v-if="Array.isArray(item.category_ids) && item.category_ids.length > 0" class="d-flex align-center justify-center flex-wrap ga-1">
+                <v-chip
+                  v-for="catId in item.category_ids.slice(0, 2)"
+                  :key="item.id + '-cat-' + catId"
+                  size="x-small"
+                  :color="getModuleColor(item.module)"
+                  variant="tonal"
+                  class="font-weight-medium"
+                  :class="{ 'fm-chip-shipping': item.module === 'shipping' }"
+                >
+                  {{ resolveCategoryName(item.module, catId) }}
+                </v-chip>
+                <v-tooltip
+                  v-if="item.category_ids.length > 2"
+                  :text="formatRuleCategoriesLabel(item)"
+                  location="top"
+                  max-width="320"
+                >
+                  <template #activator="{ props }">
+                    <v-chip
+                      v-bind="props"
+                      size="x-small"
+                      :color="getModuleColor(item.module)"
+                      variant="outlined"
+                      class="font-weight-bold"
+                    >
+                      +{{ item.category_ids.length - 2 }}
+                    </v-chip>
+                  </template>
+                </v-tooltip>
+              </div>
+              <v-chip
+                v-else
+                size="x-small"
+                color="#1565C0"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">mdi-earth</v-icon>
+                {{ $t('fish_price_all_categories') }}
+              </v-chip>
+            </template>
+
+            <template #[`item.enforcement_mode`]="{ item }">
+              <v-chip
+                size="x-small"
+                :color="item.is_readonly ? '#1565C0' : '#F59E0B'"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">{{ item.is_readonly ? 'mdi-lock-outline' : 'mdi-pencil-outline' }}</v-icon>
+                {{ item.is_readonly ? $t('fish_price_mode_readonly') : $t('fish_price_mode_optional') }}
+              </v-chip>
+            </template>
+
+            <template #[`item.rule_status`]="{ item }">
+              <v-chip
+                size="x-small"
+                :color="!item.date_end ? 'success' : '#1565C0'"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">{{ !item.date_end ? 'mdi-infinity' : 'mdi-calendar-range' }}</v-icon>
+                {{ !item.date_end ? $t('ongoing') : $t('wap_dated_badge') }}
+              </v-chip>
+            </template>
+
+            <template #[`item.date_start`]="{ item }">
+              <span class="fnm-currency-num">{{ item.date_start ? main.formateDate(item.date_start) : '—' }}</span>
+            </template>
+
+            <template #[`item.date_end`]="{ item }">
+              <v-chip
+                size="x-small"
+                :color="item.date_end ? '#1565C0' : 'success'"
+                variant="tonal"
+                class="font-weight-bold fnm-currency-num"
+              >
+                <v-icon v-if="!item.date_end" start size="12">mdi-infinity</v-icon>
+                {{ item.date_end ? main.formateDate(item.date_end) : $t('ongoing') }}
+              </v-chip>
+            </template>
+
+            <template #[`item.unit_price`]="{ item }">
+              <v-chip
+                size="x-small"
+                :color="getModuleColor(item.module)"
+                variant="tonal"
+                class="fnm-currency-num font-weight-bold"
+                :class="{ 'fm-chip-shipping': item.module === 'shipping' }"
+              >
+                {{ main.formatDisplayNumber(item.unit_price) }} {{ currencyLabel }}
+              </v-chip>
+            </template>
+
+            <template #[`item.notes`]="{ item }">
+              <v-tooltip v-if="item.notes" :text="item.notes" location="top" max-width="320">
+                <template #activator="{ props }">
+                  <span v-bind="props" class="fm-notes-cell text-caption text-medium-emphasis">
+                    {{ item.notes }}
+                  </span>
+                </template>
+              </v-tooltip>
+              <span v-else class="text-medium-emphasis">—</span>
+            </template>
+
+            <template #[`item.actions`]="{ item }">
+              <div class="param-actions-cell">
+                <v-tooltip :text="$t('edit')" location="top">
+                  <template #activator="{ props }">
+                    <v-btn
+                      v-bind="props"
+                      icon
+                      size="28"
+                      variant="tonal"
+                      color="#1565C0"
+                      class="param-action-btn"
+                      @click="editPriceRule(item)"
+                    >
+                      <v-icon size="14">mdi-pencil</v-icon>
+                    </v-btn>
+                  </template>
+                </v-tooltip>
+                <v-tooltip :text="$t('delete')" location="top">
+                  <template #activator="{ props }">
+                    <v-btn
+                      v-bind="props"
+                      icon
+                      size="28"
+                      variant="tonal"
+                      color="error"
+                      class="param-action-btn param-action-delete"
+                      @click="confirmDeletePriceRule(item)"
+                    >
+                      <v-icon size="14">mdi-delete-outline</v-icon>
+                    </v-btn>
+                  </template>
+                </v-tooltip>
+              </div>
+            </template>
+          </ErpDataTable>
+        </v-card-text>
+
+        <v-divider></v-divider>
+        <v-card-actions class="param-dialog-actions pa-4 px-5">
+          <v-spacer></v-spacer>
+          <v-btn @click="closePriceDialog" variant="tonal" color="#1565C0" rounded="lg" class="text-capitalize font-weight-bold">
+            {{ $t('close') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- ============= DELETE FISH UNIT PRICE RULE DIALOG ============= -->
+    <v-dialog v-model="deletePriceDialog" max-width="440">
+      <v-card class="rounded-xl param-dialog-card">
+        <div class="pa-5 pb-3 d-flex align-center ga-3">
+          <div class="param-dialog-icon-badge" style="background: rgba(239, 68, 68, 0.12); color: #ef4444;">
+            <v-icon size="24">mdi-alert-circle-outline</v-icon>
+          </div>
+          <div>
+            <div class="text-h6 font-weight-bold" style="line-height: 1.2;">{{ $t('confirm_delete') }}</div>
+            <div class="text-caption text-medium-emphasis">{{ $t('cannot_be_undone') }}</div>
+          </div>
+        </div>
+        <v-divider></v-divider>
+        <v-card-text class="pa-5 text-body-2">
+          {{ $t('fish_price_confirm_delete') }}
+          <div v-if="deletePriceTarget" class="mt-2 pa-3 rounded-lg fm-delete-target-box">
+            <div class="font-weight-bold mb-1">
+              {{ selectedFishLabel }} • {{ getModuleLabel(deletePriceTarget.module) }} • {{ formatPriceRulePeriodLabel(deletePriceTarget) }}
+            </div>
+            <div class="text-caption text-medium-emphasis fnm-currency-num">
+              {{ formatRuleCategoriesLabel(deletePriceTarget) }} • {{ main.formatDisplayNumber(deletePriceTarget.unit_price) }} {{ currencyLabel }}
+            </div>
+          </div>
+        </v-card-text>
+        <v-divider></v-divider>
+        <v-card-actions class="param-dialog-actions pa-4 px-5 d-flex align-center justify-end ga-2">
+          <v-btn @click="deletePriceDialog = false" variant="tonal" color="red-lighten-1" rounded="lg" class="text-capitalize">{{ $t('cancel') }}</v-btn>
+          <v-btn color="error" variant="flat" rounded="lg" class="text-capitalize font-weight-bold" prepend-icon="mdi-delete" :loading="deletingPriceRule" @click="executeDeletePriceRule">{{ $t('delete') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <!-- Summary Snackbar (Rule 5) -->
     <v-snackbar v-model="snackbar.show" :timeout="5000" location="top right" color="surface" rounded="lg" elevation="12" min-width="320" max-width="420">
       <v-progress-linear :model-value="snackbarProgress" :color="snackbar.accent || '#1565C0'" height="3" class="mb-2" rounded></v-progress-linear>
@@ -879,7 +1581,10 @@ import { useAuth } from '@/stores/Auth';
 import { useWarehouse } from '@/stores/Warehouse';
 import { useFishProcessType } from '@/stores/FishProcessType';
 import { useFishFamily } from '@/stores/FishFamily';
-import { useFishType } from '@/stores/FishType';
+import { useFishType, normalizeFishPriceRule } from '@/stores/FishType';
+import { useChargeCategory } from '@/stores/ChargeCategory';
+import { useProductionCategory } from '@/stores/ProductionCategory';
+import { useShippingCategory } from '@/stores/ShippingCategory';
 import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 import { filterWarehousesByScope, normalizeStockType } from '@/utils/warehouseSelectHelper';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
@@ -893,6 +1598,21 @@ const fishMgmtTabMixin = createSegmentedTabMixin({
   toQuery: (val) => (val === 'types' || val === 'process_types' ? val : null),
   fromQuery: (q) => (q === 'types' || q === 'process_types' ? q : 'families'),
 });
+
+const FISH_PRICE_MODULE_META = Object.freeze({
+  charge: { color: '#42A5F5', icon: 'mdi-cart-arrow-down', labelKey: 'fish_price_module_charge', calendar: 'indigo' },
+  production: { color: '#00897B', icon: 'mdi-factory', labelKey: 'fish_price_module_production', calendar: 'teal' },
+  shipping: { color: '#4643a0', icon: 'mdi-truck-delivery-outline', labelKey: 'fish_price_module_shipping', calendar: 'purple' },
+});
+
+function sortFishPriceRules(rows) {
+  return [...rows].sort((a, b) => {
+    const dsA = String(a?.date_start || '').substring(0, 10);
+    const dsB = String(b?.date_start || '').substring(0, 10);
+    if (dsA !== dsB) return dsA < dsB ? 1 : -1;
+    return Number(b?.id || 0) - Number(a?.id || 0);
+  });
+}
 
 export default {
   name: 'FishManagement',
@@ -943,6 +1663,28 @@ export default {
       wapSingleDateVC: new Date(),
       wapDateRangeVC: { start: new Date(), end: new Date() },
       savingWapRule: false,
+      // Fish Unit Prices Modal state
+      priceDialog: false,
+      selectedFishForPrice: null,
+      loadingPriceRules: false,
+      priceRulesList: [],
+      priceModuleFilter: 'all',
+      editingPriceRule: null,
+      savingPriceRule: false,
+      priceFormError: '',
+      priceForm: {
+        module: 'charge',
+        category_ids: [],
+        unit_price: null,
+        is_readonly: false,
+        period_mode: 'ongoing',
+        notes: '',
+      },
+      priceSingleDateVC: new Date(),
+      priceDateRangeVC: { start: new Date(), end: new Date() },
+      deletePriceDialog: false,
+      deletePriceTarget: null,
+      deletingPriceRule: false,
       snackbar: { show: false, text: '', detail: '', color: 'success', accent: '#1565C0' },
       snackbarProgress: 100,
       snackbarTimer: null,
@@ -955,6 +1697,55 @@ export default {
     fishProcessTypeStore() { return useFishProcessType(); },
     fishFamilyStore() { return useFishFamily(); },
     fishTypeStore() { return useFishType(); },
+    chargeCategoryStore() { return useChargeCategory(); },
+    productionCategoryStore() { return useProductionCategory(); },
+    shippingCategoryStore() { return useShippingCategory(); },
+    currencyLabel() { return this.main.currency || 'Dh'; },
+    selectedFishLabel() {
+      const fish = this.selectedFishForPrice;
+      if (!fish) return '';
+      const short = this.main.lang?.short || 'en';
+      return fish['name_' + short] || fish.name_fr || fish.name_en || fish.name_es || `#${fish.id}`;
+    },
+    selectedCurrentFishPrices() {
+      void this.fishTypeStore.priceVersion;
+      if (!this.selectedFishForPrice?.id) {
+        return {
+          charge: { rule: null, unit_price: null, is_readonly: false, categoryRulesCount: 0 },
+          production: { rule: null, unit_price: null, is_readonly: false, categoryRulesCount: 0 },
+          shipping: { rule: null, unit_price: null, is_readonly: false, categoryRulesCount: 0 },
+        };
+      }
+      return this.fishTypeStore.getCurrentPricesForFish(this.selectedFishForPrice.id);
+    },
+    activeModuleColor() {
+      return FISH_PRICE_MODULE_META[this.priceForm.module]?.color || '#1565C0';
+    },
+    priceCalendarColor() {
+      return FISH_PRICE_MODULE_META[this.priceForm.module]?.calendar || 'indigo';
+    },
+    activeModuleCategoryOptions() {
+      const list = this.getCategoriesForModule(this.priceForm.module);
+      const lang = this.main.lang?.short || this.main.lang?.code || 'en';
+      return list.map((cat) => ({
+        id: Number(cat.id),
+        label: cat['name_' + lang] || cat.name_fr || cat.name_en || cat.name_es || cat.name || `#${cat.id}`,
+      }));
+    },
+    filteredPriceRulesList() {
+      if (this.priceModuleFilter === 'all') return this.priceRulesList;
+      return this.priceRulesList.filter((r) => r.module === this.priceModuleFilter);
+    },
+    priceStartDateDisplay() {
+      const d = this.priceForm.period_mode === 'date_range'
+        ? (this.priceDateRangeVC?.start || this.priceDateRangeVC)
+        : this.priceSingleDateVC;
+      return this.formatLocalDate(d) || '-';
+    },
+    priceEndDateDisplay() {
+      if (this.priceForm.period_mode === 'ongoing') return this.$t('ongoing');
+      return this.formatLocalDate(this.priceDateRangeVC?.end) || '-';
+    },
     processTypes() { return this.fishProcessTypeStore.getList; },
     wapWarehouseOptions() {
       const globalOpt = {
@@ -1001,7 +1792,21 @@ export default {
         { title: this.$t('image'), key: 'image', align: 'center', width: 95, minWidth: 85, sortable: false, filterable: false, skeletonType: 'avatar' },
         { title: this.$t('productivity_type'), key: 'fish_process_type', align: 'center', width: 170, minWidth: 140, skeletonType: 'chip', skeletonWidth: 96 },
         { title: this.$t('productivity_color'), key: 'productivity_color', align: 'center', width: 145, minWidth: 120, skeletonType: 'text', skeletonWidth: 82 },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 156, minWidth: 156, skeletonType: 'actions', skeletonCount: 3 },
+        { title: this.$t('fish_price_current_prices'), key: 'current_prices', align: 'center', width: 260, minWidth: 220, skeletonType: 'chip', skeletonWidth: 195 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 192, minWidth: 192, skeletonType: 'actions', skeletonCount: 4 },
+      ];
+    },
+    priceHeaders() {
+      return [
+        { title: this.$t('fish_price_module'), key: 'module', align: 'center', width: 125, minWidth: 110, skeletonType: 'chip', skeletonWidth: 88 },
+        { title: this.$t('fish_price_categories'), key: 'categories', align: 'center', width: 195, minWidth: 155, skeletonType: 'chip', skeletonWidth: 130 },
+        { title: this.$t('fish_price_enforcement_mode'), key: 'enforcement_mode', align: 'center', width: 155, minWidth: 135, skeletonType: 'chip', skeletonWidth: 115 },
+        { title: this.$t('wap_rule_status'), key: 'rule_status', align: 'center', width: 115, minWidth: 100, skeletonType: 'chip', skeletonWidth: 80 },
+        { title: this.$t('date_start'), key: 'date_start', align: 'center', width: 115, minWidth: 100, skeletonType: 'text', skeletonWidth: 84 },
+        { title: this.$t('date_end'), key: 'date_end', align: 'center', width: 120, minWidth: 100, skeletonType: 'chip', skeletonWidth: 84 },
+        { title: this.$t('unit_price'), key: 'unit_price', align: 'end', width: 130, minWidth: 110, skeletonType: 'text', skeletonWidth: 86 },
+        { title: this.$t('notes'), key: 'notes', align: 'start', width: 150, minWidth: 115, skeletonType: 'text', skeletonWidth: 96 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 100, minWidth: 100, skeletonType: 'actions', skeletonCount: 2 },
       ];
     },
     processHeaders() {
@@ -1109,12 +1914,16 @@ export default {
   mounted() {
     this._isActive = true;
     this.loadInitialData();
+    this.fishTypeStore.ensurePricesLoaded();
     mitt.on('model-changed', this._onModelChanged);
   },
   activated() {
     this._isActive = true;
     if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
       this.loadInitialData(true);
+      this.fishTypeStore.ensurePricesLoaded(true);
+    } else if (!this.fishTypeStore.pricesLoaded) {
+      this.fishTypeStore.ensurePricesLoaded();
     }
   },
   deactivated() {
@@ -1152,12 +1961,31 @@ export default {
       if (key === 'fish_process_type') return item.fish_process_type ? item.fish_process_type.name : '—';
       if (key === 'productivity_color') return item.productivity_color || '—';
       if (key === 'image') return item.image || '—';
+      if (key === 'current_prices') {
+        const p = this.getFishCurrentPrices(item.id);
+        const parts = [];
+        for (const mod of ['charge', 'production', 'shipping']) {
+          const entry = p[mod];
+          if (entry.unit_price !== null || entry.categoryRulesCount > 0) {
+            const valPart = entry.unit_price !== null ? `${this.main.formatDisplayNumber(entry.unit_price)} ${this.currencyLabel}` : '';
+            const catPart = entry.categoryRulesCount > 0 ? this.$t('fish_price_category_rules_badge', { count: entry.categoryRulesCount }) : '';
+            const lockPart = entry.is_readonly ? ` (${this.$t('fish_price_mode_readonly')})` : '';
+            parts.push(`${this.getModuleLabel(mod)}: ${[valPart, catPart].filter(Boolean).join(' ')}${lockPart}`);
+          }
+        }
+        return parts.length ? parts.join(' | ') : this.$t('fish_price_not_configured');
+      }
       return item[key] ?? '';
     },
     getTypeSortValue(item, key) {
       if (key === 'type') return item.type ? this.$t(item.type) : null;
       if (key === 'fish_family') return item.fish_family ? (item.fish_family['name_' + this.main.lang.short] || item.fish_family.name_en || null) : null;
       if (key === 'fish_process_type') return item.fish_process_type?.name || null;
+      if (key === 'current_prices') {
+        const p = this.getFishCurrentPrices(item.id);
+        const firstVal = p.charge.unit_price ?? p.production.unit_price ?? p.shipping.unit_price;
+        return firstVal !== null ? Number(firstVal) : -1;
+      }
       return undefined;
     },
     getProcessColumnValue(item, key) {
@@ -1271,6 +2099,61 @@ export default {
         }
         if (isRemote) {
           this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', this.$t('wap_config'), '#a21ee5');
+        }
+        return;
+      }
+      if (model === 'FishTypePrice') {
+        if (isBulkEvent || (action !== 'deleted' && !recordData)) {
+          this.fishTypeStore.ensurePricesLoaded(true);
+          if (this.priceDialog && this.selectedFishForPrice?.id) {
+            this.fetchPriceRules(this.selectedFishForPrice.id);
+          }
+          if (isRemote) {
+            this.showSnackbar(
+              `${this.$t('realtime_sync')}: ${this.$t('fish_price_modal_title')}`,
+              'success',
+              this.$t('ai_snackbar_updated_by', { user: data.user_name || this.$t('system') }),
+              '#1565C0'
+            );
+          }
+          return;
+        }
+
+        this._lastWsSeq = getWsReconnectSeq();
+        this.fishTypeStore.patchPriceFromWs(action, recordId, recordData);
+
+        if (this.priceDialog && this.selectedFishForPrice?.id) {
+          const ftId = Number(this.selectedFishForPrice.id);
+          if (action === 'deleted' || Number(recordData?.fish_type_id) === ftId) {
+            const normalized = recordData ? normalizeFishPriceRule({ ...recordData, id: recordId || recordData.id }) : null;
+            const res = patchUnscopedList(this.priceRulesList, {
+              action,
+              record_id: recordId,
+              record_data: normalized || recordData,
+            });
+            if (res.needsFullRefresh) {
+              this.fetchPriceRules(ftId);
+            } else if (res.changed) {
+              this.priceRulesList = sortFishPriceRules(this.priceRulesList);
+            }
+          }
+        }
+
+        if (isRemote && action) {
+          const actionText = action === 'created' ? this.$t('created') : action === 'updated' ? this.$t('updated') : this.$t('deleted');
+          const fishMatch = recordData?.fish_type_id
+            ? this.fishTypes.find((f) => Number(f.id) === Number(recordData.fish_type_id))
+            : null;
+          const short = this.main.lang?.short || 'en';
+          const fishName = fishMatch
+            ? (fishMatch['name_' + short] || fishMatch.name_fr || fishMatch.name_en)
+            : (recordId ? `#${recordId}` : '');
+          this.showSnackbar(
+            `${this.$t('fish_price_modal_title')}: ${actionText}`,
+            action === 'deleted' ? 'error' : 'success',
+            fishName,
+            '#1565C0'
+          );
         }
       }
     },
@@ -1647,6 +2530,298 @@ export default {
         }
       }, 100);
     },
+
+    // -- Fish Unit Prices Configuration Methods --
+    getModuleColor(mod) {
+      return FISH_PRICE_MODULE_META[mod]?.color || '#1565C0';
+    },
+    getModuleIcon(mod) {
+      return FISH_PRICE_MODULE_META[mod]?.icon || 'mdi-tag-outline';
+    },
+    getModuleLabel(mod) {
+      const key = FISH_PRICE_MODULE_META[mod]?.labelKey;
+      return key ? this.$t(key) : String(mod || '');
+    },
+    getCategoriesForModule(mod) {
+      if (mod === 'charge') return Array.isArray(this.chargeCategoryStore?.list) ? this.chargeCategoryStore.list : [];
+      if (mod === 'production') return Array.isArray(this.productionCategoryStore?.list) ? this.productionCategoryStore.list : [];
+      if (mod === 'shipping') return Array.isArray(this.shippingCategoryStore?.list) ? this.shippingCategoryStore.list : [];
+      return [];
+    },
+    resolveCategoryName(mod, categoryId) {
+      const list = this.getCategoriesForModule(mod);
+      const found = list.find((c) => Number(c.id) === Number(categoryId));
+      if (!found) return `#${categoryId}`;
+      const lang = this.main.lang?.short || this.main.lang?.code || 'en';
+      return found['name_' + lang] || found.name_fr || found.name_en || found.name_es || found.name || `#${categoryId}`;
+    },
+    formatRuleCategoriesLabel(rule) {
+      if (!rule || !Array.isArray(rule.category_ids) || rule.category_ids.length === 0) {
+        return this.$t('fish_price_all_categories');
+      }
+      return rule.category_ids.map((id) => this.resolveCategoryName(rule.module, id)).join(', ');
+    },
+    formatPriceRulePeriodLabel(rule) {
+      if (!rule) return '';
+      const start = rule.date_start ? this.main.formateDate(rule.date_start) : '-';
+      const end = rule.date_end ? this.main.formateDate(rule.date_end) : this.$t('ongoing');
+      return `${start} → ${end}`;
+    },
+    getFishCurrentPrices(fishTypeId) {
+      void this.fishTypeStore.priceVersion;
+      return this.fishTypeStore.getCurrentPricesForFish(fishTypeId);
+    },
+    hasAnyCurrentFishPrice(fishTypeId) {
+      const p = this.getFishCurrentPrices(fishTypeId);
+      return (
+        p.charge.unit_price !== null || p.charge.categoryRulesCount > 0 ||
+        p.production.unit_price !== null || p.production.categoryRulesCount > 0 ||
+        p.shipping.unit_price !== null || p.shipping.categoryRulesCount > 0
+      );
+    },
+    buildFishPriceChipTooltip(mod, entry) {
+      const parts = [this.getModuleLabel(mod)];
+      if (entry.unit_price !== null) {
+        parts.push(`${this.main.formatDisplayNumber(entry.unit_price)} ${this.currencyLabel}`);
+        parts.push(entry.is_readonly ? this.$t('fish_price_mode_readonly') : this.$t('fish_price_mode_optional'));
+      }
+      if (entry.categoryRulesCount > 0) {
+        parts.push(`${this.$t('fish_price_scope_categories')} (${this.$t('fish_price_category_rules_badge', { count: entry.categoryRulesCount })})`);
+      }
+      return parts.join(' • ');
+    },
+    getPriceRuleColumnValue(item, key) {
+      if (key === 'module') return this.getModuleLabel(item.module);
+      if (key === 'categories') return this.formatRuleCategoriesLabel(item);
+      if (key === 'enforcement_mode') return item.is_readonly ? this.$t('fish_price_mode_readonly') : this.$t('fish_price_mode_optional');
+      if (key === 'rule_status') return !item.date_end ? this.$t('ongoing') : this.$t('wap_dated_badge');
+      if (key === 'date_start') return item.date_start ? this.main.formateDate(item.date_start) : '—';
+      if (key === 'date_end') return item.date_end ? this.main.formateDate(item.date_end) : this.$t('ongoing');
+      if (key === 'unit_price') return `${this.main.formatDisplayNumber(item.unit_price ?? 0)} ${this.currencyLabel}`;
+      if (key === 'notes') return item.notes || '—';
+      return item[key] ?? '';
+    },
+    getPriceRuleSortValue(item, key) {
+      if (key === 'module') return this.getModuleLabel(item.module);
+      if (key === 'categories') return this.formatRuleCategoriesLabel(item);
+      if (key === 'enforcement_mode') return item.is_readonly ? 1 : 0;
+      if (key === 'rule_status') return !item.date_end ? 1 : 0;
+      if (key === 'date_start') {
+        return item.date_start ? new Date(String(item.date_start).substring(0, 10) + 'T00:00:00').getTime() : null;
+      }
+      if (key === 'date_end') {
+        return item.date_end ? new Date(String(item.date_end).substring(0, 10) + 'T00:00:00').getTime() : Number.MAX_SAFE_INTEGER;
+      }
+      if (key === 'unit_price') return item.unit_price !== null && item.unit_price !== undefined ? Number(item.unit_price) : -1;
+      return undefined;
+    },
+    openPriceDialog(item) {
+      this.selectedFishForPrice = item;
+      this.priceModuleFilter = 'all';
+      this.priceDialog = true;
+      this.resetPriceForm();
+      this.fetchPriceRules(item.id);
+    },
+    closePriceDialog() {
+      this.priceDialog = false;
+      this.selectedFishForPrice = null;
+      this.priceRulesList = [];
+      this.priceModuleFilter = 'all';
+      this.resetPriceForm();
+    },
+    onPriceModuleChange() {
+      this.priceForm.category_ids = [];
+      this.priceFormError = '';
+    },
+    resetPriceForm() {
+      this.editingPriceRule = null;
+      this.priceFormError = '';
+      this.priceForm = {
+        module: 'charge',
+        category_ids: [],
+        unit_price: null,
+        is_readonly: false,
+        period_mode: 'ongoing',
+        notes: '',
+      };
+      const today = new Date();
+      this.priceSingleDateVC = today;
+      this.priceDateRangeVC = { start: today, end: today };
+    },
+    async fetchPriceRules(fishTypeId) {
+      this.loadingPriceRules = true;
+      try {
+        const res = await axios.get(`/api/fish-types/${fishTypeId}/prices`);
+        const raw =
+          res.data?.fish_type_prices ??
+          res.data?.prices ??
+          (Array.isArray(res.data?.data) ? res.data.data : Array.isArray(res.data) ? res.data : []);
+        const normalized = raw.map(normalizeFishPriceRule).filter(Boolean);
+        this.priceRulesList = sortFishPriceRules(normalized);
+        const otherFishRules = this.fishTypeStore.prices.filter(
+          (r) => Number(r.fish_type_id) !== Number(fishTypeId)
+        );
+        this.fishTypeStore.setPrices([...otherFishRules, ...normalized]);
+      } catch (e) {
+        console.error(e);
+        this.showSnackbar(this.$t('error_occurred'), 'error', e.response?.data?.message || '', '#1565C0');
+      }
+      this.loadingPriceRules = false;
+    },
+    editPriceRule(item) {
+      this.editingPriceRule = item;
+      this.priceFormError = '';
+      const startStr = item.date_start ? String(item.date_start).substring(0, 10) : '';
+      const endStr = item.date_end ? String(item.date_end).substring(0, 10) : '';
+      const start = startStr ? new Date(startStr + 'T00:00:00') : new Date();
+      const end = endStr ? new Date(endStr + 'T00:00:00') : new Date();
+      this.priceSingleDateVC = start;
+      this.priceDateRangeVC = { start, end };
+      this.priceForm = {
+        module: item.module || 'charge',
+        category_ids: Array.isArray(item.category_ids)
+          ? item.category_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+          : [],
+        unit_price: item.unit_price !== null && item.unit_price !== undefined ? item.unit_price : null,
+        is_readonly: Boolean(item.is_readonly),
+        period_mode: item.date_end ? 'date_range' : 'ongoing',
+        notes: item.notes || '',
+      };
+    },
+    async savePriceRule() {
+      if (!this.selectedFishForPrice?.id) return;
+      const rawPrice = this.priceForm.unit_price;
+      const parsedPrice = (rawPrice === null || rawPrice === undefined || rawPrice === '') ? null : Number(rawPrice);
+      if (parsedPrice === null || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        this.priceFormError = this.$t('fish_price_required_error');
+        this.showSnackbar(this.$t('error_occurred'), 'error', this.$t('fish_price_required_error'), this.activeModuleColor);
+        return;
+      }
+
+      const startStr = this.priceStartDateDisplay;
+      const isOngoing = this.priceForm.period_mode === 'ongoing';
+      const endStr = isOngoing ? null : this.formatLocalDate(this.priceDateRangeVC?.end);
+      if (!startStr || startStr === '-' || (!isOngoing && !endStr)) {
+        this.priceFormError = this.$t('please_fill_all_required_fields');
+        this.showSnackbar(this.$t('error_occurred'), 'error', this.$t('please_fill_all_required_fields'), this.activeModuleColor);
+        return;
+      }
+
+      const cleanedCategoryIds = Array.isArray(this.priceForm.category_ids)
+        ? Array.from(new Set(this.priceForm.category_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))).sort((a, b) => a - b)
+        : [];
+
+      this.priceFormError = '';
+      this.savingPriceRule = true;
+      try {
+        const payload = {
+          fish_type_id: Number(this.selectedFishForPrice.id),
+          module: this.priceForm.module,
+          category_ids: cleanedCategoryIds.length ? cleanedCategoryIds : null,
+          is_ongoing: isOngoing,
+          date_start: startStr,
+          date_end: endStr,
+          unit_price: parsedPrice,
+          is_readonly: Boolean(this.priceForm.is_readonly),
+          notes: (this.priceForm.notes || '').trim() || null,
+        };
+
+        const wasEdit = Boolean(this.editingPriceRule);
+        const res = wasEdit
+          ? await axios.put(`/api/fish-type-prices/${this.editingPriceRule.id}`, payload)
+          : await axios.post(`/api/fish-types/${this.selectedFishForPrice.id}/prices`, payload);
+
+        const rawSaved = res.data?.fish_type_price || res.data?.data || res.data;
+        const saved = normalizeFishPriceRule(rawSaved);
+        const wsAction = wasEdit ? 'updated' : 'created';
+        if (saved && saved.id) {
+          patchUnscopedList(this.priceRulesList, {
+            action: wsAction,
+            record_id: saved.id,
+            record_data: saved,
+          });
+          this.priceRulesList = sortFishPriceRules(this.priceRulesList);
+          this.fishTypeStore.patchPriceFromWs(wsAction, saved.id, saved);
+          mitt.emit('model-changed', {
+            model: 'FishTypePrice',
+            action: wsAction,
+            record_id: saved.id,
+            record_data: saved,
+            _local: true,
+          });
+        } else {
+          await this.fetchPriceRules(this.selectedFishForPrice.id);
+        }
+
+        const effectiveRule = saved || payload;
+        const detailParts = [
+          this.selectedFishLabel,
+          this.getModuleLabel(effectiveRule.module),
+          this.formatRuleCategoriesLabel(effectiveRule),
+          `${this.main.formatDisplayNumber(effectiveRule.unit_price)} ${this.currencyLabel}`,
+          this.formatPriceRulePeriodLabel(effectiveRule),
+        ];
+
+        this.showSnackbar(
+          this.$t(wasEdit ? 'fish_price_updated' : 'fish_price_saved'),
+          'success',
+          detailParts.join(' • '),
+          this.getModuleColor(effectiveRule.module)
+        );
+        this.resetPriceForm();
+      } catch (e) {
+        console.error(e);
+        const msg = e.response?.data?.message || this.$t('an_error_occurred');
+        this.priceFormError = msg;
+        this.showSnackbar(this.$t('error_occurred'), 'error', msg, this.activeModuleColor);
+      }
+      this.savingPriceRule = false;
+    },
+    confirmDeletePriceRule(item) {
+      this.deletePriceTarget = item;
+      this.deletePriceDialog = true;
+    },
+    async executeDeletePriceRule() {
+      if (!this.deletePriceTarget?.id) return;
+      const target = this.deletePriceTarget;
+      const targetId = Number(target.id);
+      this.deletingPriceRule = true;
+      try {
+        await axios.delete(`/api/fish-type-prices/${targetId}`);
+        patchUnscopedList(this.priceRulesList, { action: 'deleted', record_id: targetId, record_data: null });
+        this.fishTypeStore.patchPriceFromWs('deleted', targetId, null);
+        mitt.emit('model-changed', {
+          model: 'FishTypePrice',
+          action: 'deleted',
+          record_id: targetId,
+          record_data: null,
+          _local: true,
+        });
+
+        if (this.editingPriceRule && Number(this.editingPriceRule.id) === targetId) {
+          this.resetPriceForm();
+        }
+
+        const detailParts = [
+          this.selectedFishLabel,
+          this.getModuleLabel(target.module),
+          this.formatPriceRulePeriodLabel(target),
+        ];
+
+        this.showSnackbar(
+          this.$t('fish_price_deleted'),
+          'success',
+          detailParts.join(' • '),
+          '#1565C0'
+        );
+        this.deletePriceDialog = false;
+        this.deletePriceTarget = null;
+      } catch (e) {
+        console.error(e);
+        this.showSnackbar(this.$t('error_occurred'), 'error', e.response?.data?.message || this.$t('an_error_occurred'), '#1565C0');
+      }
+      this.deletingPriceRule = false;
+    },
   },
 };
 </script>
@@ -1663,5 +2838,129 @@ export default {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
   font-variant-numeric: tabular-nums !important;
   font-feature-settings: "tnum" 1 !important;
+}
+
+.fm-price-dialog-hero {
+  background: linear-gradient(135deg, #0D47A1 0%, #1565C0 40%, #42A5F5 100%);
+}
+.fm-price-hero-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.fm-snapshot-strip {
+  border: 1px solid rgba(21, 101, 192, 0.22);
+  background: rgba(21, 101, 192, 0.05);
+}
+
+.fm-price-form-card {
+  border-color: rgba(21, 101, 192, 0.25) !important;
+  background: rgba(21, 101, 192, 0.025);
+}
+
+.fm-accent-text {
+  color: #1565C0;
+}
+
+.fm-enforcement-hint--readonly {
+  background: rgba(21, 101, 192, 0.08);
+  border: 1px solid rgba(21, 101, 192, 0.24);
+  color: #0D47A1;
+}
+
+.fm-enforcement-hint--optional {
+  background: rgba(245, 158, 11, 0.09);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: #92400E;
+}
+
+.fm-delete-target-box {
+  background: rgba(21, 101, 192, 0.08);
+  border: 1px solid rgba(21, 101, 192, 0.18);
+  color: #1565C0;
+}
+
+.fm-current-prices-cell {
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 8px;
+  transition: background-color 0.15s ease;
+}
+
+.fm-current-prices-cell:hover {
+  background: rgba(21, 101, 192, 0.08);
+}
+
+.fm-price-chip {
+  cursor: pointer;
+}
+
+.fm-price-chip--empty {
+  opacity: 0.78;
+}
+
+.fm-cat-count-tag {
+  font-size: 10px;
+  opacity: 0.88;
+}
+
+.fm-notes-cell {
+  display: inline-block;
+  max-width: 145px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+:deep(.v-theme--dark) .fm-accent-text,
+.v-theme--dark .fm-accent-text {
+  color: #90CAF9;
+}
+
+:deep(.v-theme--dark) .fm-snapshot-strip,
+.v-theme--dark .fm-snapshot-strip {
+  background: rgba(66, 165, 245, 0.09);
+  border-color: rgba(66, 165, 245, 0.24);
+}
+
+:deep(.v-theme--dark) .fm-price-form-card,
+.v-theme--dark .fm-price-form-card {
+  background: rgba(66, 165, 245, 0.05);
+  border-color: rgba(66, 165, 245, 0.24) !important;
+}
+
+:deep(.v-theme--dark) .fm-enforcement-hint--readonly,
+.v-theme--dark .fm-enforcement-hint--readonly {
+  background: rgba(66, 165, 245, 0.14);
+  border-color: rgba(66, 165, 245, 0.3);
+  color: #BBDEFB;
+}
+
+:deep(.v-theme--dark) .fm-enforcement-hint--optional,
+.v-theme--dark .fm-enforcement-hint--optional {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.32);
+  color: #FDE68A;
+}
+
+:deep(.v-theme--dark) .fm-delete-target-box,
+.v-theme--dark .fm-delete-target-box {
+  background: rgba(66, 165, 245, 0.14);
+  border-color: rgba(66, 165, 245, 0.28);
+  color: #BBDEFB;
+}
+
+:deep(.v-theme--dark) .fm-chip-shipping,
+.v-theme--dark .fm-chip-shipping {
+  color: #B39DDB !important;
 }
 </style>

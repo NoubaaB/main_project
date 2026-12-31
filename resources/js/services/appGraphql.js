@@ -136,6 +136,10 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
         equilibrium
         equilibrium_status
         total_packaging_consumed
+        has_price_mismatch
+        price_mismatch_count
+        has_fish_price_mismatch
+        fish_price_mismatch_count
         detail_production_packages {
           id
           production_id
@@ -171,6 +175,13 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
           package_count
           unit_price
           total_price
+          expected_unit_price
+          price_mismatch
+          price_difference
+          price_mismatch_direction
+          price_rule_id
+          price_rule_source
+          price_rule_is_readonly
           secondary_packaging_cost
           secondary_packaging_details
           temperature
@@ -249,6 +260,12 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
         quality_controls { id reference_code overall_grade decision approval_status conformity_status conformity_score inspection_date }
         observation
         description
+        has_price_mismatch
+        price_mismatch_count
+        has_package_price_mismatch
+        package_price_mismatch_count
+        has_fish_price_mismatch
+        fish_price_mismatch_count
         detail_charges {
           id
           charge_id
@@ -273,6 +290,13 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
           package_count
           unit_price
           total_price
+          expected_unit_price
+          price_mismatch
+          price_difference
+          price_mismatch_direction
+          price_rule_id
+          price_rule_source
+          price_rule_is_readonly
           temperature
           is_rejected
         }
@@ -328,6 +352,12 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
         quality_controls { id reference_code overall_grade decision approval_status conformity_status conformity_score inspection_date }
         observation
         description
+        has_price_mismatch
+        price_mismatch_count
+        has_package_price_mismatch
+        package_price_mismatch_count
+        has_fish_price_mismatch
+        fish_price_mismatch_count
         detail_shippings {
           id
           shipping_id
@@ -349,6 +379,13 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
           package_count
           unit_price
           total_price
+          expected_unit_price
+          price_mismatch
+          price_difference
+          price_mismatch_direction
+          price_rule_id
+          price_rule_source
+          price_rule_is_readonly
           temperature
         }
         created_at

@@ -554,6 +554,11 @@ export function filterWorkerFn(payload) {
         ? String(item._qc_status)
         : '-';
     }
+    if (key === '_price_status') {
+      return item._price_status != null && String(item._price_status).trim() !== ''
+        ? String(item._price_status)
+        : '-';
+    }
     const v = item[key];
     return v == null ? '-' : String(v);
   }
@@ -638,6 +643,9 @@ export function filterWorkerFn(payload) {
       const origin = String(it._origin || (it.origin && (it.origin['name_' + lang] || it.origin.name)) || '').toLowerCase();
       const fishery = String(it._fishery || (it.fishery && (it.fishery['name_' + lang] || it.fishery.name)) || '').toLowerCase();
       const qc = String(it._qc_status || '').toLowerCase();
+      const priceStatus = it._price_status && it._price_status !== '-'
+        ? String(it._price_status).toLowerCase()
+        : '';
       return Boolean(
         cat.includes(q) ||
         date.includes(q) ||
@@ -647,7 +655,8 @@ export function filterWorkerFn(payload) {
         ship.includes(q) ||
         origin.includes(q) ||
         fishery.includes(q) ||
-        qc.includes(q)
+        qc.includes(q) ||
+        (priceStatus && priceStatus.includes(q))
       );
     } else if (mType === 'production') {
       if (it.date && String(it.date).toLowerCase().includes(q)) return true;
@@ -664,6 +673,7 @@ export function filterWorkerFn(payload) {
       if (it.client && it.client.name && String(it.client.name).toLowerCase().includes(q)) return true;
       if (it._invoice_state && String(it._invoice_state).toLowerCase().includes(q)) return true;
       if (it._qc_status && String(it._qc_status).toLowerCase().includes(q)) return true;
+      if (it._price_status && it._price_status !== '-' && String(it._price_status).toLowerCase().includes(q)) return true;
       return false;
     } else if (mType === 'shipping') {
       if (it.date && String(it.date).toLowerCase().includes(q)) return true;
@@ -680,6 +690,7 @@ export function filterWorkerFn(payload) {
       if (it._trucks && String(it._trucks).toLowerCase().includes(q)) return true;
       if (it._invoice_state && String(it._invoice_state).toLowerCase().includes(q)) return true;
       if (it._qc_status && String(it._qc_status).toLowerCase().includes(q)) return true;
+      if (it._price_status && it._price_status !== '-' && String(it._price_status).toLowerCase().includes(q)) return true;
       return false;
     } else {
       for (let k = 0; k < allKeys.length; k++) {
@@ -3011,6 +3022,9 @@ function _buildSyncDetailContext(options = {}) {
       const origin = String(it._origin || (it.origin && (it.origin['name_' + lang] || it.origin.name)) || '').toLowerCase();
       const fishery = String(it._fishery || (it.fishery && (it.fishery['name_' + lang] || it.fishery.name)) || '').toLowerCase();
       const qc = String(it._qc_status || '').toLowerCase();
+      const priceStatus = it._price_status && it._price_status !== '-'
+        ? String(it._price_status).toLowerCase()
+        : '';
       return Boolean(
         cat.includes(q) ||
         date.includes(q) ||
@@ -3020,7 +3034,8 @@ function _buildSyncDetailContext(options = {}) {
         ship.includes(q) ||
         origin.includes(q) ||
         fishery.includes(q) ||
-        qc.includes(q)
+        qc.includes(q) ||
+        (priceStatus && priceStatus.includes(q))
       );
     } else if (mType === 'production') {
       if (it.date && String(it.date).toLowerCase().includes(q)) return true;
@@ -3037,6 +3052,7 @@ function _buildSyncDetailContext(options = {}) {
       if (it.client && it.client.name && String(it.client.name).toLowerCase().includes(q)) return true;
       if (it._invoice_state && String(it._invoice_state).toLowerCase().includes(q)) return true;
       if (it._qc_status && String(it._qc_status).toLowerCase().includes(q)) return true;
+      if (it._price_status && it._price_status !== '-' && String(it._price_status).toLowerCase().includes(q)) return true;
       return false;
     } else if (mType === 'shipping') {
       if (it.date && String(it.date).toLowerCase().includes(q)) return true;
@@ -3053,6 +3069,7 @@ function _buildSyncDetailContext(options = {}) {
       if (it._trucks && String(it._trucks).toLowerCase().includes(q)) return true;
       if (it._invoice_state && String(it._invoice_state).toLowerCase().includes(q)) return true;
       if (it._qc_status && String(it._qc_status).toLowerCase().includes(q)) return true;
+      if (it._price_status && it._price_status !== '-' && String(it._price_status).toLowerCase().includes(q)) return true;
       return false;
     }
     return false;

@@ -4,6 +4,7 @@ namespace App\GraphQL;
 
 use App\Http\Controllers\ShippingController;
 use App\Models\Shipping;
+use App\Services\PackagePriceService;
 use App\Support\DetailTotalsSummaryHelper;
 use App\Support\FishProcessTypeFilterHelper;
 use GraphQL\Error\UserError;
@@ -65,6 +66,12 @@ type Shipping {
     quality_controls: [QualityControlSummary]
     observation: String
     description: String
+    has_price_mismatch: Boolean
+    price_mismatch_count: Int
+    has_package_price_mismatch: Boolean
+    package_price_mismatch_count: Int
+    has_fish_price_mismatch: Boolean
+    fish_price_mismatch_count: Int
     created_at: String
     updated_at: String
 }
@@ -100,6 +107,13 @@ type DetailShipping {
     package_count: Float
     unit_price: Float
     total_price: Float
+    expected_unit_price: Float
+    price_mismatch: Boolean
+    price_difference: Float
+    price_mismatch_direction: String
+    price_rule_id: Int
+    price_rule_source: String
+    price_rule_is_readonly: Boolean
     temperature: Float
 }
 
@@ -154,6 +168,10 @@ GQL;
                     'detailShippings.truck',
                     'qualityControls',
                 ])->find($args['id'] ?? null);
+
+                if ($shipping) {
+                    PackagePriceService::attachShippingMismatches($shipping);
+                }
 
                 return $shipping ? $shipping->toArray() : null;
             },

@@ -20,6 +20,7 @@ use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\FishPriceService;
 use App\Services\PlafondService;
 use App\Services\ProductionPackagingStatisticsService;
 use App\Services\SecondaryPackagingService;
@@ -351,6 +352,7 @@ class ProductionController extends Controller
             $page = max(1, (int) $request->input('page', 1));
             $productions = $query->orderBy('date', 'desc')->paginate($perPage, ['*'], 'page', $page)->items();
             SecondaryPackagingService::attachBreakdownToProductions($productions);
+            FishPriceService::attachProductionMismatches($productions);
             return response()->json([
                 'productions' => $productions,
                 'summary' => DetailTotalsSummaryHelper::summarize($productions, 'detail_productions', 'production', $isDetailFiltered),
@@ -361,6 +363,7 @@ class ProductionController extends Controller
 
         $productions = $query->orderBy('date', 'desc')->get();
         SecondaryPackagingService::attachBreakdownToProductions($productions);
+        FishPriceService::attachProductionMismatches($productions);
         return response()->json([
             'productions' => $productions,
             'summary' => DetailTotalsSummaryHelper::summarize($productions, 'detail_productions', 'production', $isDetailFiltered),
@@ -415,6 +418,13 @@ class ProductionController extends Controller
             $data['details'],
             DetailProductionCategory::class,
             'detail_production_category_id'
+        );
+
+        FishPriceService::assertReadonlyFishPrices(
+            $data['details'],
+            'production',
+            (int) $data['production_category_id'],
+            \Carbon\Carbon::parse((string) $data['date'])->toDateString()
         );
 
         $productionCategory = ProductionCategory::find($data['production_category_id']);
@@ -519,6 +529,7 @@ class ProductionController extends Controller
 
         $production->load($this->productionBroadcastRelations());
         SecondaryPackagingService::attachBreakdownToProductions($production);
+        FishPriceService::attachProductionMismatches($production);
         $this->broadcastChange('Production', 'created', $production->id, $production->toArray());
         $this->broadcastChange('WarehouseBalance', 'updated', $production->id);
 
@@ -550,6 +561,7 @@ class ProductionController extends Controller
             'qualityControls.items.parameter',
         ]);
         SecondaryPackagingService::attachBreakdownToProductions($production);
+        FishPriceService::attachProductionMismatches($production);
         return response()->json(['production' => $production]);
     }
 
@@ -606,6 +618,26 @@ class ProductionController extends Controller
             DetailProductionCategory::class,
             'detail_production_category_id',
             $grandfatheredPairs
+        );
+
+        $newDateYmd = \Carbon\Carbon::parse((string) $data['date'])->toDateString();
+        $oldDateYmd = $production->date instanceof \DateTimeInterface
+            ? $production->date->format('Y-m-d')
+            : ($production->date !== null ? substr((string) $production->date, 0, 10) : null);
+        $grandfatheredFishPrices = FishPriceService::buildGrandfatheredFishPriceMultiset(
+            $production->detailProductions()->get(['stockable_type', 'stockable_id', 'unit_price']),
+            'production',
+            $production->production_category_id !== null ? (int) $production->production_category_id : null,
+            $oldDateYmd,
+            (int) $data['production_category_id'],
+            $newDateYmd
+        );
+        FishPriceService::assertReadonlyFishPrices(
+            $data['details'],
+            'production',
+            (int) $data['production_category_id'],
+            $newDateYmd,
+            $grandfatheredFishPrices
         );
 
         $productionCategory = ProductionCategory::find($data['production_category_id']);
@@ -704,6 +736,7 @@ class ProductionController extends Controller
 
         $production->load($this->productionBroadcastRelations());
         SecondaryPackagingService::attachBreakdownToProductions($production);
+        FishPriceService::attachProductionMismatches($production);
         $this->broadcastChange('Production', 'updated', $production->id, $production->toArray(), $oldData);
         $this->broadcastChange('WarehouseBalance', 'updated', $production->id);
 

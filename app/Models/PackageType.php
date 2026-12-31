@@ -44,6 +44,11 @@ class PackageType extends Model
         return $this->hasMany(PackageSecondaryConfig::class);
     }
 
+    public function prices(): HasMany
+    {
+        return $this->hasMany(PackageTypePrice::class);
+    }
+
     public function components(): HasMany
     {
         return $this->hasMany(PackageTypeComponent::class, 'package_type_id');

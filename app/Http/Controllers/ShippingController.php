@@ -13,7 +13,9 @@ use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\FishPriceService;
 use App\Services\MoroccanTaxService;
+use App\Services\PackagePriceService;
 use App\Services\PlafondService;
 use App\Services\Stock\StockLotLedgerService;
 use App\Support\DetailTotalsSummaryHelper;
@@ -64,6 +66,13 @@ class ShippingController extends Controller
             $data['details'],
             DetailShippingCategory::class,
             'detail_shipping_category_id'
+        );
+
+        FishPriceService::assertReadonlyFishPrices(
+            $data['details'],
+            'shipping',
+            (int) $data['shipping_category_id'],
+            \Carbon\Carbon::parse((string) $data['date'])->toDateString()
         );
 
         $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
@@ -125,6 +134,7 @@ class ShippingController extends Controller
         });
 
         $shipping->load($this->shippingBroadcastRelations());
+        PackagePriceService::attachShippingMismatches($shipping);
         $this->broadcastChange('Shipping', 'created', $shipping->id, $shipping->toArray());
         $this->broadcastChange('WarehouseBalance', 'updated', $shipping->id);
 
@@ -151,6 +161,7 @@ class ShippingController extends Controller
             'qualityControls.approver:id,name',
             'qualityControls.template:id,code,name_fr,name_en,name_es',
         ]);
+        PackagePriceService::attachShippingMismatches($shipping);
         return response()->json(['shipping' => $shipping]);
     }
 
@@ -195,6 +206,26 @@ class ShippingController extends Controller
             DetailShippingCategory::class,
             'detail_shipping_category_id',
             $grandfatheredPairs
+        );
+
+        $newDateYmd = \Carbon\Carbon::parse((string) $data['date'])->toDateString();
+        $oldDateYmd = $shipping->date instanceof \DateTimeInterface
+            ? $shipping->date->format('Y-m-d')
+            : ($shipping->date !== null ? substr((string) $shipping->date, 0, 10) : null);
+        $grandfatheredFishPrices = FishPriceService::buildGrandfatheredFishPriceMultiset(
+            $shipping->detailShippings()->get(['stockable_type', 'stockable_id', 'unit_price']),
+            'shipping',
+            $shipping->shipping_category_id !== null ? (int) $shipping->shipping_category_id : null,
+            $oldDateYmd,
+            (int) $data['shipping_category_id'],
+            $newDateYmd
+        );
+        FishPriceService::assertReadonlyFishPrices(
+            $data['details'],
+            'shipping',
+            (int) $data['shipping_category_id'],
+            $newDateYmd,
+            $grandfatheredFishPrices
         );
 
         // Capture old state for audit trail
@@ -247,6 +278,7 @@ class ShippingController extends Controller
         });
 
         $shipping->load($this->shippingBroadcastRelations());
+        PackagePriceService::attachShippingMismatches($shipping);
         $this->broadcastChange('Shipping', 'updated', $shipping->id, $shipping->toArray(), $oldData);
         $this->broadcastChange('WarehouseBalance', 'updated', $shipping->id);
 
@@ -342,6 +374,7 @@ class ShippingController extends Controller
             $perPage = max(1, (int) $request->input('per_page', 50));
             $page = max(1, (int) $request->input('page', 1));
             $shippings = $query->orderBy('date', 'desc')->paginate($perPage, ['*'], 'page', $page)->items();
+            PackagePriceService::attachShippingMismatches($shippings);
             return response()->json([
                 'shippings' => $shippings,
                 'summary' => DetailTotalsSummaryHelper::summarize($shippings, 'detail_shippings', 'shipping', $isDetailFiltered),
@@ -351,6 +384,7 @@ class ShippingController extends Controller
         }
 
         $shippings = $query->orderBy('date', 'desc')->get();
+        PackagePriceService::attachShippingMismatches($shippings);
         return response()->json([
             'shippings' => $shippings,
             'summary' => DetailTotalsSummaryHelper::summarize($shippings, 'detail_shippings', 'shipping', $isDetailFiltered),

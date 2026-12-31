@@ -10,6 +10,18 @@ class Shipping extends Model
 {
     use HasFactory, SoftDeletes;
 
+    protected ?bool $resolvedHasPriceMismatch = null;
+
+    protected ?int $resolvedPriceMismatchCount = null;
+
+    protected ?bool $resolvedHasPackagePriceMismatch = null;
+
+    protected ?int $resolvedPackagePriceMismatchCount = null;
+
+    protected ?bool $resolvedHasFishPriceMismatch = null;
+
+    protected ?int $resolvedFishPriceMismatchCount = null;
+
     protected $fillable = [
         'date',
         'total_price',
@@ -84,5 +96,89 @@ class Shipping extends Model
     public function qualityControl()
     {
         return $this->hasOne(QualityControl::class, 'shipping_id')->latestOfMany();
+    }
+
+    public function setResolvedPriceMismatchSummary(
+        bool $hasAny,
+        int $totalCount,
+        ?int $pkgCount = null,
+        ?int $fishCount = null
+    ): void {
+        $safeTotal = max(0, $totalCount);
+        $safePkg = $pkgCount !== null ? max(0, $pkgCount) : $safeTotal;
+        $safeFish = $fishCount !== null ? max(0, $fishCount) : 0;
+
+        $this->resolvedHasPriceMismatch = $hasAny || $safeTotal > 0 || ($safePkg + $safeFish) > 0;
+        $this->resolvedPriceMismatchCount = ($pkgCount !== null || $fishCount !== null)
+            ? max($safeTotal, $safePkg + $safeFish)
+            : $safeTotal;
+        $this->resolvedHasPackagePriceMismatch = $pkgCount !== null ? ($safePkg > 0) : $hasAny;
+        $this->resolvedPackagePriceMismatchCount = $safePkg;
+        $this->resolvedHasFishPriceMismatch = $safeFish > 0;
+        $this->resolvedFishPriceMismatchCount = $safeFish;
+    }
+
+    public function clearResolvedPriceMismatchSummary(): void
+    {
+        $this->resolvedHasPriceMismatch = null;
+        $this->resolvedPriceMismatchCount = null;
+        $this->resolvedHasPackagePriceMismatch = null;
+        $this->resolvedPackagePriceMismatchCount = null;
+        $this->resolvedHasFishPriceMismatch = null;
+        $this->resolvedFishPriceMismatchCount = null;
+    }
+
+    public function getHasPriceMismatchAttribute(): bool
+    {
+        if ($this->resolvedHasPriceMismatch !== null) {
+            return $this->resolvedHasPriceMismatch;
+        }
+
+        return false;
+    }
+
+    public function getPriceMismatchCountAttribute(): int
+    {
+        if ($this->resolvedPriceMismatchCount !== null) {
+            return $this->resolvedPriceMismatchCount;
+        }
+
+        return 0;
+    }
+
+    public function getHasPackagePriceMismatchAttribute(): bool
+    {
+        if ($this->resolvedHasPackagePriceMismatch !== null) {
+            return $this->resolvedHasPackagePriceMismatch;
+        }
+
+        return false;
+    }
+
+    public function getPackagePriceMismatchCountAttribute(): int
+    {
+        if ($this->resolvedPackagePriceMismatchCount !== null) {
+            return $this->resolvedPackagePriceMismatchCount;
+        }
+
+        return 0;
+    }
+
+    public function getHasFishPriceMismatchAttribute(): bool
+    {
+        if ($this->resolvedHasFishPriceMismatch !== null) {
+            return $this->resolvedHasFishPriceMismatch;
+        }
+
+        return false;
+    }
+
+    public function getFishPriceMismatchCountAttribute(): int
+    {
+        if ($this->resolvedFishPriceMismatchCount !== null) {
+            return $this->resolvedFishPriceMismatchCount;
+        }
+
+        return 0;
     }
 }

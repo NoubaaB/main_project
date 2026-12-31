@@ -29,9 +29,11 @@ const AI_SILENT_WS_MODELS = new Set([
 
 const BOOTSTRAP_REFERENCE_MODELS = new Set([
     'FishType',
+    'FishTypePrice',
     'FishFamily',
     'FishProcessType',
     'PackageType',
+    'PackageTypePrice',
     'GuanoType',
     'ChargeCategory',
     'ProductionCategory',
@@ -173,7 +175,9 @@ const MODEL_HEX_COLOR_MAP = Object.freeze({
     WarehouseTransfer: '#F9A825',
     WarehouseTransferCategory: '#F9A825',
     GuanoType: '#388E3C',
+    FishTypePrice: '#1565C0',
     PackageType: '#546E7A',
+    PackageTypePrice: '#546E7A',
     PackageSecondaryConfig: '#546E7A',
     SparePart: '#2563EB',
     SparePartCategory: '#2563EB',
@@ -225,9 +229,11 @@ function formatBulkSummarySnackbar(data) {
         Warehouse: 'warehouses',
         WarehouseCategory: 'warehouse_categories',
         FishType: 'fish_types',
+        FishTypePrice: 'fish_price_modal_title',
         FishFamily: 'fish_families',
         FishProcessType: 'fish_process_types',
         PackageType: 'package_types',
+        PackageTypePrice: 'pkg_price_modal_title',
         PackageSecondaryConfig: 'secondary_packaging_config',
         GuanoType: 'guano_types',
         ChargeCategory: 'charge_categories',
@@ -1437,6 +1443,24 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             }
 
             // Quality Control catalog & inspections real-time sync
+            if (model === 'FishTypePrice') {
+                try {
+                    useFishType().patchPriceFromWs(action, recordId, recordData);
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update FishTypePrice:', e);
+                }
+                return;
+            }
+
+            if (model === 'PackageTypePrice') {
+                try {
+                    usePackageType().patchPriceFromWs(action, recordId, recordData);
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update PackageTypePrice:', e);
+                }
+                return;
+            }
+
             if (model === 'QualityParameter') {
                 try {
                     useQualityControl().patchParameterFromWs(action, recordId, recordData);

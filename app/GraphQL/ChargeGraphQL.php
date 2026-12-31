@@ -4,6 +4,7 @@ namespace App\GraphQL;
 
 use App\Http\Controllers\ChargeController;
 use App\Models\Charge;
+use App\Services\PackagePriceService;
 use App\Support\DetailTotalsSummaryHelper;
 use App\Support\FishProcessTypeFilterHelper;
 use GraphQL\Error\UserError;
@@ -67,6 +68,12 @@ type Charge {
     tva_amount: Float
     total_ttc: Float
     allow_invoice: Boolean
+    has_price_mismatch: Boolean
+    price_mismatch_count: Int
+    has_package_price_mismatch: Boolean
+    package_price_mismatch_count: Int
+    has_fish_price_mismatch: Boolean
+    fish_price_mismatch_count: Int
     created_at: String
     updated_at: String
 }
@@ -106,6 +113,13 @@ type DetailCharge {
     package_count: Float
     unit_price: Float
     total_price: Float
+    expected_unit_price: Float
+    price_mismatch: Boolean
+    price_difference: Float
+    price_mismatch_direction: String
+    price_rule_id: Int
+    price_rule_source: String
+    price_rule_is_readonly: Boolean
     temperature: Float
     is_rejected: Boolean
 }
@@ -170,6 +184,9 @@ GQL;
                 }
 
                 $charge = Charge::with($relations)->find($args['id'] ?? null);
+                if ($charge) {
+                    PackagePriceService::attachChargeMismatches($charge);
+                }
 
                 return $charge ? $charge->toArray() : null;
             },

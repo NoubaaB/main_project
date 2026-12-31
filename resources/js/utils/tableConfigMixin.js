@@ -60,6 +60,7 @@ export default {
         total_price: 185,
         _invoice_state: 130,
         _qc_status: 120,
+        _price_status: 132,
         direction: 110,
         production_type: 130,
         _charge: 140,

@@ -10,6 +10,7 @@ use App\Models\DetailProductionCategory;
 use App\Models\DetailShippingCategory;
 use App\Models\FiscalYearClosing;
 use App\Models\FishType;
+use App\Models\FishTypePrice;
 use App\Models\Fishery;
 use App\Models\GuanoType;
 use App\Models\Origin;
@@ -292,6 +293,7 @@ class BulkRecordUpdateService
             'sec_configs' => $secConfigs,
             'sec_configs_by_pkg' => $secConfigs ? $secConfigs->groupBy('package_type_id') : null,
             'prod_categories' => $touchesProdCategory ? ProductionCategory::all()->keyBy('id') : null,
+            'fish_price_rules' => FishTypePrice::getAllRulesCached(),
         ];
 
         ModelChangeObserver::withoutBroadcast(
@@ -526,6 +528,18 @@ class BulkRecordUpdateService
             }
         }
 
+        // Enforce active is_readonly FishTypePrice rules before mutating record or reversing stock
+        $this->assertBulkReadonlyFishPrices(
+            $module,
+            $cfg,
+            $record,
+            $recFields,
+            $mode,
+            $matchedDetails,
+            $detailOps,
+            $context['fish_price_rules'] ?? null
+        );
+
         $state['old_data_by_id'][$record->id] = $record->toArray();
 
         if ($willModifyDetails) {
@@ -662,6 +676,146 @@ class BulkRecordUpdateService
         return array_values(array_unique(array_merge(array_keys($appliedParentKeys), $detailFieldKeys)));
     }
 
+    /**
+     * Enforce active is_readonly FishTypePrice rules on bulk add_line, update_matching,
+     * and parent date / category changes while grandfathering untouched legacy lines whose
+     * active rule ID did not change.
+     */
+    private function assertBulkReadonlyFishPrices(
+        string $module,
+        array $cfg,
+        Model $record,
+        array $recFields,
+        ?string $mode,
+        Collection $matchedDetails,
+        ?array $detailOps,
+        ?Collection $fishRules
+    ): void {
+        $priceModule = strtolower($module);
+        $parentCatFk = match ($module) {
+            'Charge' => 'charge_category_id',
+            'Production' => 'production_category_id',
+            'Shipping' => 'shipping_category_id',
+            default => null,
+        };
+        if ($parentCatFk === null) {
+            return;
+        }
+
+        $oldCategoryId = $record->{$parentCatFk} !== null ? (int) $record->{$parentCatFk} : null;
+        $oldDateYmd = $record->date instanceof \DateTimeInterface
+            ? $record->date->format('Y-m-d')
+            : ($record->date !== null ? substr((string) $record->date, 0, 10) : null);
+
+        $newCategoryId = array_key_exists($parentCatFk, $recFields)
+            ? ($recFields[$parentCatFk] !== null ? (int) $recFields[$parentCatFk] : null)
+            : $oldCategoryId;
+        $newDateYmd = array_key_exists('date', $recFields) && $recFields['date'] !== null
+            ? \Carbon\Carbon::parse((string) $recFields['date'])->toDateString()
+            : $oldDateYmd;
+
+        $parentContextChanged = ($oldCategoryId !== $newCategoryId) || ($oldDateYmd !== $newDateYmd);
+        $detailRelation = $cfg['detail_relation'];
+        $activeExistingDetails = $record->{$detailRelation}
+            ->filter(static fn ($d): bool => $d->deleted_at === null)
+            ->values();
+
+        if ($mode === 'add_line' && !empty($detailOps['new_detail'])) {
+            $newLine = $detailOps['new_detail'];
+            $newUnitPrice = $newLine['unit_price'] ?? null;
+            if (
+                ($newUnitPrice === null || $newUnitPrice === '')
+                && isset($newLine['weight'], $newLine['total_price'])
+                && (float) $newLine['weight'] > 0
+                && (float) $newLine['total_price'] > 0
+            ) {
+                $newUnitPrice = round((float) $newLine['total_price'] / (float) $newLine['weight'], 2);
+            }
+
+            FishPriceService::assertReadonlyFishPrices(
+                [[
+                    'stockable_type' => $newLine['stockable_type'] ?? null,
+                    'stockable_id' => $newLine['stockable_id'] ?? null,
+                    'unit_price' => $newUnitPrice,
+                ]],
+                $priceModule,
+                $newCategoryId,
+                $newDateYmd,
+                [],
+                $fishRules,
+                'detail_operations.new_detail'
+            );
+        }
+
+        $baseDetailUpdates = $mode === 'update_matching' ? ($detailOps['updates'] ?? []) : [];
+        $perDetailUpdates = $mode === 'update_matching' ? ($detailOps['detail_updates'] ?? []) : [];
+        $matchedById = $mode === 'update_matching' ? $matchedDetails->keyBy('id') : collect();
+
+        $detailsToCheck = [];
+        $existingForGrandfather = [];
+
+        foreach ($activeExistingDetails as $detail) {
+            $isMatched = $matchedById->has($detail->id);
+            $rowUpdates = $isMatched
+                ? array_merge($baseDetailUpdates, $perDetailUpdates[(int) $detail->id] ?? [])
+                : [];
+
+            $touchesFishOrPrice = array_key_exists('unit_price', $rowUpdates)
+                || array_key_exists('stockable_type', $rowUpdates)
+                || array_key_exists('stockable_id', $rowUpdates);
+
+            if (!$parentContextChanged && !$touchesFishOrPrice) {
+                continue;
+            }
+
+            $origType = $this->normalizeExistingMorph($detail->stockable_type);
+            $origId = $detail->stockable_id !== null ? (int) $detail->stockable_id : null;
+
+            $effType = array_key_exists('stockable_type', $rowUpdates)
+                ? ($rowUpdates['stockable_type'] !== null ? (string) $rowUpdates['stockable_type'] : '')
+                : $origType;
+            $effId = array_key_exists('stockable_id', $rowUpdates)
+                ? ($rowUpdates['stockable_id'] !== null ? (int) $rowUpdates['stockable_id'] : null)
+                : ($effType === '' ? null : $origId);
+            $effUnitPrice = array_key_exists('unit_price', $rowUpdates)
+                ? $rowUpdates['unit_price']
+                : $detail->unit_price;
+
+            $existingForGrandfather[] = $detail;
+            $detailsToCheck[] = [
+                'stockable_type' => $effType !== '' ? $effType : null,
+                'stockable_id' => $effType !== '' ? $effId : null,
+                'unit_price' => $effUnitPrice,
+            ];
+        }
+
+        if (!empty($detailsToCheck)) {
+            $grandfathered = FishPriceService::buildGrandfatheredFishPriceMultiset(
+                $existingForGrandfather,
+                $priceModule,
+                $oldCategoryId,
+                $oldDateYmd,
+                $newCategoryId,
+                $newDateYmd,
+                $fishRules
+            );
+
+            $errorPrefix = $mode === 'update_matching'
+                ? 'detail_operations.updates'
+                : 'fields';
+
+            FishPriceService::assertReadonlyFishPrices(
+                $detailsToCheck,
+                $priceModule,
+                $newCategoryId,
+                $newDateYmd,
+                $grandfathered,
+                $fishRules,
+                $errorPrefix
+            );
+        }
+    }
+
     private function dispatchBulkBroadcasts(
         string $module,
         Collection $actuallyUpdated,
@@ -683,6 +837,11 @@ class BulkRecordUpdateService
 
         if ($module === 'Production') {
             SecondaryPackagingService::attachBreakdownToProductions($actuallyUpdated);
+            FishPriceService::attachProductionMismatches($actuallyUpdated);
+        } elseif ($module === 'Charge') {
+            PackagePriceService::attachChargeMismatches($actuallyUpdated);
+        } elseif ($module === 'Shipping') {
+            PackagePriceService::attachShippingMismatches($actuallyUpdated);
         }
 
         foreach ($actuallyUpdated as $rec) {

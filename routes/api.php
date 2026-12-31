@@ -395,6 +395,14 @@ Route::middleware(["auth:sanctum"])->group(
         Route::put("fish-type-waps/{id}", [App\Http\Controllers\FishTypeWapController::class, "update"])->middleware('check.permission:settings.fish|settings.manage');
         Route::delete("fish-type-waps/{id}", [App\Http\Controllers\FishTypeWapController::class, "destroy"])->middleware('check.permission:settings.fish|settings.manage');
 
+        Route::get("fish-type-prices", [App\Http\Controllers\FishTypePriceController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.fish|settings.manage');
+        Route::get("fish-type-prices/resolve", [App\Http\Controllers\FishTypePriceController::class, "resolve"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.fish|settings.manage');
+        Route::get("fish-types/{fishType}/prices", [App\Http\Controllers\FishTypePriceController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.fish|settings.manage');
+        Route::post("fish-type-prices", [App\Http\Controllers\FishTypePriceController::class, "store"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::post("fish-types/{fishType}/prices", [App\Http\Controllers\FishTypePriceController::class, "store"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::put("fish-type-prices/{fishTypePrice}", [App\Http\Controllers\FishTypePriceController::class, "update"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::delete("fish-type-prices/{fishTypePrice}", [App\Http\Controllers\FishTypePriceController::class, "destroy"])->middleware('check.permission:settings.fish|settings.manage');
+
         Route::get("fish-process-types", [App\Http\Controllers\FishProcessTypeController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.fish|settings.manage');
         Route::post("fish-process-types", [App\Http\Controllers\FishProcessTypeController::class, "store"])->middleware('check.permission:settings.fish|settings.manage');
         Route::put("fish-process-types/{id}", [App\Http\Controllers\FishProcessTypeController::class, "update"])->middleware('check.permission:settings.fish|settings.manage');
@@ -504,6 +512,14 @@ Route::middleware(["auth:sanctum"])->group(
         Route::put("package-secondary-configs/{id}", [App\Http\Controllers\PackageSecondaryConfigController::class, "update"])->middleware('check.permission:settings.packages|settings.manage');
         Route::delete("package-secondary-configs/{id}", [App\Http\Controllers\PackageSecondaryConfigController::class, "destroy"])->middleware('check.permission:settings.packages|settings.manage');
         Route::get("package-secondary-configs/active", [App\Http\Controllers\PackageSecondaryConfigController::class, "getActiveConfig"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|dashboard.view|settings.packages|settings.manage');
+
+        Route::get("package-type-prices", [App\Http\Controllers\PackageTypePriceController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|dashboard.view|settings.packages|settings.manage');
+        Route::get("package-type-prices/resolve", [App\Http\Controllers\PackageTypePriceController::class, "resolve"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|dashboard.view|settings.packages|settings.manage');
+        Route::get("package-types/{packageType}/prices", [App\Http\Controllers\PackageTypePriceController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|dashboard.view|settings.packages|settings.manage');
+        Route::post("package-type-prices", [App\Http\Controllers\PackageTypePriceController::class, "store"])->middleware('check.permission:settings.packages|settings.manage');
+        Route::post("package-types/{packageType}/prices", [App\Http\Controllers\PackageTypePriceController::class, "store"])->middleware('check.permission:settings.packages|settings.manage');
+        Route::put("package-type-prices/{packageTypePrice}", [App\Http\Controllers\PackageTypePriceController::class, "update"])->middleware('check.permission:settings.packages|settings.manage');
+        Route::delete("package-type-prices/{packageTypePrice}", [App\Http\Controllers\PackageTypePriceController::class, "destroy"])->middleware('check.permission:settings.packages|settings.manage');
         #endregion
     
         #region Bank Names

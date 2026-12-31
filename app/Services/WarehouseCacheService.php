@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\FishTypePrice;
 use App\Models\FishTypeWap;
+use App\Models\PackageTypePrice;
 use App\Support\TransactionAfterCommit;
 use Illuminate\Support\Facades\Cache;
 
@@ -26,11 +28,13 @@ class WarehouseCacheService
         'WarehouseStockReset',
         'FishType',
         'FishTypeWap',
+        'FishTypePrice',
         'FishFamily',
         'FishProcessType',
         'SejourRate',
         'PackageType',
         'PackageSecondaryConfig',
+        'PackageTypePrice',
         'GuanoType',
         'Client',
         'Supplier',
@@ -69,6 +73,12 @@ class WarehouseCacheService
         if (class_exists(FishTypeWap::class)) {
             FishTypeWap::clearCachedRules();
         }
+        if (class_exists(FishTypePrice::class)) {
+            FishTypePrice::clearCachedRules();
+        }
+        if (class_exists(PackageTypePrice::class)) {
+            PackageTypePrice::clearCachedRules();
+        }
         if (class_exists(WarehouseValuationService::class)) {
             WarehouseValuationService::clearStaticCaches();
         }
@@ -78,6 +88,12 @@ class WarehouseCacheService
         TransactionAfterCommit::run(null, static function () use (&$bumped): void {
             if (class_exists(FishTypeWap::class)) {
                 FishTypeWap::clearCachedRules();
+            }
+            if (class_exists(FishTypePrice::class)) {
+                FishTypePrice::clearCachedRules();
+            }
+            if (class_exists(PackageTypePrice::class)) {
+                PackageTypePrice::clearCachedRules();
             }
             if (class_exists(WarehouseValuationService::class)) {
                 WarehouseValuationService::clearStaticCaches();

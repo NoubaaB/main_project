@@ -64,4 +64,8 @@ class FishType extends Model
     function waps() : HasMany {
         return $this->hasMany(FishTypeWap::class);
     }
+
+    public function prices() : HasMany {
+        return $this->hasMany(FishTypePrice::class);
+    }
 }

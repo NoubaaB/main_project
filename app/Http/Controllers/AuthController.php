@@ -523,8 +523,20 @@ class AuthController extends Controller implements HasMiddleware
             $suppliers = Supplier::with(['warehouses:id,name,client_id,supplier_id,stock_type,has_sejour,warehouse_category_id,warehouse_type'])->get();
             $ships = Ship::all();
             $fish_types = FishType::all();
+            $fish_type_prices = \Illuminate\Support\Facades\Schema::hasTable('fish_type_prices')
+                ? \App\Models\FishTypePrice::query()
+                    ->orderBy('date_start', 'desc')
+                    ->orderBy('id', 'desc')
+                    ->get()
+                : collect();
             $fish_families = FishFamily::all();
             $package_types = PackageType::all();
+            $package_type_prices = \Illuminate\Support\Facades\Schema::hasTable('package_type_prices')
+                ? \App\Models\PackageTypePrice::query()
+                    ->orderBy('date_start', 'desc')
+                    ->orderBy('id', 'desc')
+                    ->get()
+                : collect();
             $guano_types = GuanoType::all();
             $warehouses = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates'])->get();
             $warehouse_categories = WarehouseCategory::all();
@@ -557,9 +569,11 @@ class AuthController extends Controller implements HasMiddleware
                 "suppliers" => $suppliers,
                 "ships" => $ships,
                 "fish_types" => $fish_types,
+                "fish_type_prices" => $fish_type_prices,
                 "fish_families" => $fish_families,
                 "fish_process_types" => $fish_process_types,
                 "package_types" => $package_types,
+                "package_type_prices" => $package_type_prices,
                 "guano_types" => $guano_types,
                 "warehouses" => $warehouses,
                 "warehouse_categories" => $warehouse_categories,

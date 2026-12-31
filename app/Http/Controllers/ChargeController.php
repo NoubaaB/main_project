@@ -14,7 +14,9 @@ use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\FishPriceService;
 use App\Services\MoroccanTaxService;
+use App\Services\PackagePriceService;
 use App\Services\PlafondService;
 use App\Services\Stock\StockLotLedgerService;
 use App\Support\DetailTotalsSummaryHelper;
@@ -72,6 +74,13 @@ class ChargeController extends Controller
             $data['details'],
             DetailChargeCategory::class,
             'detail_charge_category_id'
+        );
+
+        FishPriceService::assertReadonlyFishPrices(
+            $data['details'],
+            'charge',
+            (int) $data['charge_category_id'],
+            \Carbon\Carbon::parse((string) $data['date'])->toDateString()
         );
 
         // Auto-calculate missing line item prices and defaults
@@ -159,6 +168,7 @@ class ChargeController extends Controller
         });
 
         $charge->load($this->chargeBroadcastRelations($charge));
+        PackagePriceService::attachChargeMismatches($charge);
         $this->broadcastChange('Charge', 'created', $charge->id, $charge->toArray());
         $this->broadcastChange('WarehouseBalance', 'updated', $charge->id);
 
@@ -187,6 +197,7 @@ class ChargeController extends Controller
             'qualityControls.template:id,code,name_fr,name_en,name_es',
             'supplierInvoice',
         ]);
+        PackagePriceService::attachChargeMismatches($charge);
         return response()->json(['charge' => $charge]);
     }
 
@@ -242,6 +253,26 @@ class ChargeController extends Controller
             DetailChargeCategory::class,
             'detail_charge_category_id',
             $grandfatheredPairs
+        );
+
+        $newDateYmd = \Carbon\Carbon::parse((string) $data['date'])->toDateString();
+        $oldDateYmd = $charge->date instanceof \DateTimeInterface
+            ? $charge->date->format('Y-m-d')
+            : ($charge->date !== null ? substr((string) $charge->date, 0, 10) : null);
+        $grandfatheredFishPrices = FishPriceService::buildGrandfatheredFishPriceMultiset(
+            $charge->detailCharges()->get(['stockable_type', 'stockable_id', 'unit_price']),
+            'charge',
+            $charge->charge_category_id !== null ? (int) $charge->charge_category_id : null,
+            $oldDateYmd,
+            (int) $data['charge_category_id'],
+            $newDateYmd
+        );
+        FishPriceService::assertReadonlyFishPrices(
+            $data['details'],
+            'charge',
+            (int) $data['charge_category_id'],
+            $newDateYmd,
+            $grandfatheredFishPrices
         );
 
         // Auto-calculate missing line item prices and defaults
@@ -320,6 +351,7 @@ class ChargeController extends Controller
         });
 
         $charge->load($this->chargeBroadcastRelations($charge));
+        PackagePriceService::attachChargeMismatches($charge);
         $this->broadcastChange('Charge', 'updated', $charge->id, $charge->toArray(), $oldData);
         $this->broadcastChange('WarehouseBalance', 'updated', $charge->id);
 
@@ -435,6 +467,7 @@ class ChargeController extends Controller
             $perPage = max(1, (int) $request->input('per_page', 50));
             $page = max(1, (int) $request->input('page', 1));
             $charges = $query->orderBy('date', 'desc')->paginate($perPage, ['*'], 'page', $page)->items();
+            PackagePriceService::attachChargeMismatches($charges);
             return response()->json([
                 'charges' => $charges,
                 'summary' => DetailTotalsSummaryHelper::summarize($charges, 'detail_charges', 'charge', $isDetailFiltered),
@@ -444,6 +477,7 @@ class ChargeController extends Controller
         }
 
         $charges = $query->orderBy('date', 'desc')->get();
+        PackagePriceService::attachChargeMismatches($charges);
         return response()->json([
             'charges' => $charges,
             'summary' => DetailTotalsSummaryHelper::summarize($charges, 'detail_charges', 'charge', $isDetailFiltered),
@@ -474,6 +508,8 @@ class ChargeController extends Controller
             ->whereDoesntHave('production')
             ->orderBy('date', 'desc')
             ->get();
+
+        PackagePriceService::attachChargeMismatches($charges);
 
         return response()->json(['charges' => $charges]);
     }

@@ -23,7 +23,9 @@ use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\FishPriceService;
 use App\Services\MoroccanTaxService;
+use App\Services\PackagePriceService;
 use App\Services\PlafondService;
 use App\Services\WarehouseCacheService;
 use App\Services\WebPushService;
@@ -424,6 +426,7 @@ class ShippingsDomainService
         $warnings = [];
         $overriddenFields = [];
         $normalizedDetails = [];
+        $fishPriceCheckDetails = [];
         $totalWeight = 0.0;
         $totalPrice = 0.0;
         $stockOutRequests = [];
@@ -456,6 +459,12 @@ class ShippingsDomainService
             if ($stockableType !== null && $stockableId !== null) {
                 $this->resolveStockableOrFail($stockableType, $stockableId, "details.{$idx}");
             }
+
+            $fishPriceCheckDetails[$idx] = [
+                'stockable_type' => $stockableType,
+                'stockable_id' => $stockableType !== null ? $stockableId : null,
+                'unit_price' => $rawDetail['unit_price'] ?? null,
+            ];
 
             $weight = isset($rawDetail['weight']) && $rawDetail['weight'] !== ''
                 ? round((float) $rawDetail['weight'], 2)
@@ -717,6 +726,32 @@ class ShippingsDomainService
             $totalPrice = round($totalPrice + $computedLineTotal, 2);
         }
 
+        $grandfatheredFishPrices = [];
+        if ($ignoreShippingId !== null) {
+            $existingShipping = Shipping::query()
+                ->whereNull('deleted_at')
+                ->find($ignoreShippingId, ['id', 'shipping_category_id', 'date']);
+            $existingDetails = DetailShipping::query()
+                ->where('shipping_id', $ignoreShippingId)
+                ->whereNull('deleted_at')
+                ->get(['stockable_type', 'stockable_id', 'unit_price']);
+            $grandfatheredFishPrices = FishPriceService::buildGrandfatheredFishPriceMultiset(
+                $existingDetails,
+                'shipping',
+                $existingShipping?->shipping_category_id !== null ? (int) $existingShipping->shipping_category_id : null,
+                $existingShipping?->date ? Carbon::parse($existingShipping->date)->toDateString() : null,
+                (int) $validated['shipping_category_id'],
+                $date
+            );
+        }
+        FishPriceService::assertReadonlyFishPrices(
+            $fishPriceCheckDetails,
+            'shipping',
+            (int) $validated['shipping_category_id'],
+            $date,
+            $grandfatheredFishPrices
+        );
+
         if ($totalWeight > $maxWeight) {
             throw ValidationException::withMessages([
                 'details' => ["Total shipping weight ({$totalWeight} kg) exceeds the maximum allowed ({$maxWeight} kg)."],
@@ -923,6 +958,7 @@ class ShippingsDomainService
 
         $shipping->refresh();
         $this->loadShippingRelations($shipping);
+        PackagePriceService::attachShippingMismatches($shipping);
         $afterData = $shipping->toArray();
         $version = $this->computeShippingVersion($shipping);
 
@@ -1098,6 +1134,7 @@ class ShippingsDomainService
 
         $updated->refresh();
         $this->loadShippingRelations($updated);
+        PackagePriceService::attachShippingMismatches($updated);
         $afterData = $updated->toArray();
         $version = $this->computeShippingVersion($updated);
 
@@ -1229,6 +1266,7 @@ class ShippingsDomainService
 
         $submitted->refresh();
         $this->loadShippingRelations($submitted);
+        PackagePriceService::attachShippingMismatches($submitted);
         $afterData = $submitted->toArray();
         $version = $this->computeShippingVersion($submitted);
 

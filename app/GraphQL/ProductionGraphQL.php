@@ -4,6 +4,7 @@ namespace App\GraphQL;
 
 use App\Http\Controllers\ProductionController;
 use App\Models\Production;
+use App\Services\FishPriceService;
 use App\Services\SecondaryPackagingService;
 use App\Support\DetailTotalsSummaryHelper;
 use App\Support\FishProcessTypeFilterHelper;
@@ -89,6 +90,10 @@ type Production {
     detail_productions: [DetailProduction]
     detail_production_packages: [DetailProductionPackage]
     quality_controls: [QualityControlSummary]
+    has_price_mismatch: Boolean
+    price_mismatch_count: Int
+    has_fish_price_mismatch: Boolean
+    fish_price_mismatch_count: Int
     created_at: String
     updated_at: String
 }
@@ -140,6 +145,13 @@ type DetailProduction {
     package_count: Float
     unit_price: Float
     total_price: Float
+    expected_unit_price: Float
+    price_mismatch: Boolean
+    price_difference: Float
+    price_mismatch_direction: String
+    price_rule_id: Int
+    price_rule_source: String
+    price_rule_is_readonly: Boolean
     secondary_packaging_cost: Float
     secondary_packaging_details: String
     temperature: Float
@@ -227,6 +239,7 @@ GQL;
                 }
 
                 SecondaryPackagingService::attachBreakdownToProductions([$prod]);
+                FishPriceService::attachProductionMismatches($prod);
                 $row = $prod->toArray();
 
                 return self::encodeProductionJsonFields($row);

@@ -242,9 +242,142 @@
                   hide-details
                   min="0"
                   prepend-inner-icon="mdi-currency-usd"
-                  @input="recalcForm(group.category)"
+                  :append-inner-icon="isUnitPriceReadonly(group.category) ? 'mdi-lock-outline' : undefined"
+                  :readonly="isUnitPriceReadonly(group.category)"
+                  @input="onUnitPriceInput(group.category)"
                   @keydown.enter.exact.prevent="onFormEnterKey(group.category)"
                 ></v-text-field>
+                <template v-if="group.category.article_type === 'FishType' && entryForms[group.category.id].stockable_id">
+                  <template v-for="pInfo in [getEntryFormPriceStatus(group.category)]" :key="'fp-' + group.category.id">
+                    <div v-if="pInfo && pInfo.expected !== null" class="mt-1 d-flex align-center flex-wrap ga-1">
+                      <template v-if="pInfo.is_readonly">
+                        <v-tooltip location="top">
+                          <template #activator="{ props: lockTip }">
+                            <v-chip
+                              v-bind="lockTip"
+                              size="x-small"
+                              color="#00897B"
+                              variant="tonal"
+                              prepend-icon="mdi-lock-outline"
+                              class="font-weight-bold fnm-currency-num"
+                            >
+                              {{ $t('fish_price_readonly_locked_chip') }}: {{ main.formatDisplayNumber(pInfo.expected) }} {{ main.currency }}
+                            </v-chip>
+                          </template>
+                          <span>{{ $t('fish_price_readonly_locked_hint') }}</span>
+                        </v-tooltip>
+                        <template v-if="pInfo.mismatch">
+                          <v-chip
+                            size="x-small"
+                            color="#F59E0B"
+                            variant="tonal"
+                            prepend-icon="mdi-tag-alert-outline"
+                            class="font-weight-bold fnm-currency-num"
+                          >
+                            {{ $t('pkg_price_configured_label') }}: {{ main.formatDisplayNumber(pInfo.expected) }} {{ main.currency }} · Δ {{ formatSignedDiff(pInfo.diff) }}
+                          </v-chip>
+                          <v-tooltip location="top">
+                            <template #activator="{ props: restoreTip }">
+                              <v-btn
+                                v-bind="restoreTip"
+                                icon
+                                size="x-small"
+                                variant="tonal"
+                                color="#F59E0B"
+                                class="dp-restore-price-btn"
+                                @click="applyConfiguredUnitPrice(group.category)"
+                              >
+                                <v-icon size="14">mdi-restore</v-icon>
+                              </v-btn>
+                            </template>
+                            <span>{{ $t('pkg_price_apply_configured') }} ({{ main.formatDisplayNumber(pInfo.expected) }} {{ main.currency }})</span>
+                          </v-tooltip>
+                        </template>
+                        <v-tooltip v-else-if="!pInfo.hasEntered" location="top">
+                          <template #activator="{ props: applyTip }">
+                            <v-btn
+                              v-bind="applyTip"
+                              icon
+                              size="x-small"
+                              variant="tonal"
+                              color="#00897B"
+                              class="dp-restore-price-btn"
+                              @click="applyConfiguredUnitPrice(group.category)"
+                            >
+                              <v-icon size="14">mdi-restore</v-icon>
+                            </v-btn>
+                          </template>
+                          <span>{{ $t('pkg_price_apply_configured') }}</span>
+                        </v-tooltip>
+                      </template>
+                      <template v-else-if="pInfo.mismatch">
+                        <v-chip
+                          size="x-small"
+                          color="#F59E0B"
+                          variant="tonal"
+                          prepend-icon="mdi-tag-alert-outline"
+                          class="font-weight-bold fnm-currency-num"
+                        >
+                          {{ $t('pkg_price_configured_label') }}: {{ main.formatDisplayNumber(pInfo.expected) }} {{ main.currency }} · Δ {{ formatSignedDiff(pInfo.diff) }}
+                        </v-chip>
+                        <v-tooltip location="top">
+                          <template #activator="{ props: restoreTip }">
+                            <v-btn
+                              v-bind="restoreTip"
+                              icon
+                              size="x-small"
+                              variant="tonal"
+                              color="#F59E0B"
+                              class="dp-restore-price-btn"
+                              @click="applyConfiguredUnitPrice(group.category)"
+                            >
+                              <v-icon size="14">mdi-restore</v-icon>
+                            </v-btn>
+                          </template>
+                          <span>{{ $t('pkg_price_apply_configured') }} ({{ main.formatDisplayNumber(pInfo.expected) }} {{ main.currency }})</span>
+                        </v-tooltip>
+                      </template>
+                      <template v-else>
+                        <v-chip
+                          size="x-small"
+                          :color="pInfo.hasEntered ? '#10B981' : '#00897B'"
+                          variant="tonal"
+                          prepend-icon="mdi-tag-check-outline"
+                          class="font-weight-medium fnm-currency-num"
+                        >
+                          {{ $t('pkg_price_configured_label') }}: {{ main.formatDisplayNumber(pInfo.expected) }} {{ main.currency }}
+                        </v-chip>
+                        <v-tooltip v-if="!pInfo.hasEntered" location="top">
+                          <template #activator="{ props: applyTip }">
+                            <v-btn
+                              v-bind="applyTip"
+                              icon
+                              size="x-small"
+                              variant="tonal"
+                              color="#00897B"
+                              class="dp-restore-price-btn"
+                              @click="applyConfiguredUnitPrice(group.category)"
+                            >
+                              <v-icon size="14">mdi-restore</v-icon>
+                            </v-btn>
+                          </template>
+                          <span>{{ $t('pkg_price_apply_configured') }}</span>
+                        </v-tooltip>
+                      </template>
+                    </div>
+                    <div v-else-if="fishTypeStore.pricesLoaded" class="mt-1">
+                      <v-chip
+                        size="x-small"
+                        color="grey"
+                        variant="tonal"
+                        prepend-icon="mdi-tag-off-outline"
+                        class="font-weight-medium"
+                      >
+                        {{ $t('fish_price_not_configured') }}
+                      </v-chip>
+                    </div>
+                  </template>
+                </template>
               </v-col>
 
               <!-- Total Price (if allowed) -->
@@ -576,7 +709,37 @@
               </template>
 
               <template #item.unit_price="{ item }">
-                <span class="text-medium-emphasis fnm-currency-num">{{ main.formatDisplayNumber(item.unit_price) }}</span>
+                <div class="d-inline-flex align-center ga-1 flex-wrap">
+                  <span class="text-medium-emphasis fnm-currency-num">{{ main.formatDisplayNumber(item.unit_price) }}</span>
+                  <template v-for="pInfo in [getRowPriceMismatch(item, group.category)]" :key="'rp-' + (item._uid || item.id)">
+                    <v-tooltip v-if="pInfo && pInfo.mismatch" location="top">
+                      <template #activator="{ props: rowTip }">
+                        <v-chip
+                          v-bind="rowTip"
+                          size="x-small"
+                          color="#F59E0B"
+                          variant="tonal"
+                          prepend-icon="mdi-tag-alert-outline"
+                          class="font-weight-bold fnm-currency-num"
+                        >
+                          vs {{ main.formatDisplayNumber(pInfo.expected) }}
+                        </v-chip>
+                      </template>
+                      <div class="text-caption">
+                        <div class="font-weight-bold">{{ $t('pkg_price_mismatch') }}</div>
+                        <div>{{ $t('pkg_price_entered_label') }}: {{ main.formatDisplayNumber(item.unit_price) }} {{ main.currency }}</div>
+                        <div>{{ $t('pkg_price_configured_label') }}: {{ main.formatDisplayNumber(pInfo.expected) }} {{ main.currency }}</div>
+                        <div>{{ $t('pkg_price_diff_label') }}: Δ {{ formatSignedDiff(pInfo.diff) }} {{ main.currency }}</div>
+                      </div>
+                    </v-tooltip>
+                    <v-tooltip v-else-if="pInfo && pInfo.is_readonly" location="top">
+                      <template #activator="{ props: lockTip }">
+                        <v-icon v-bind="lockTip" size="14" color="#00897B">mdi-lock-outline</v-icon>
+                      </template>
+                      <span>{{ $t('fish_price_readonly_locked_hint') }}</span>
+                    </v-tooltip>
+                  </template>
+                </div>
               </template>
 
               <template #item.total_price="{ item }">
@@ -689,6 +852,7 @@ import { useMain } from '@/stores/Main';
 import { useDetailProductionCategory } from '@/stores/DetailProductionCategory';
 import { useAuth } from '@/stores/Auth';
 import { useWarehouse } from '@/stores/Warehouse';
+import { useFishType } from '@/stores/FishType';
 import LotBonSelector from '@/components/warehouses/shared/LotBonSelector.vue';
 import {
   buildGroupedWarehouseOptions,
@@ -731,6 +895,7 @@ export default {
   },
   mounted() {
     this.warehouseStore.initSync?.();
+    this.fishTypeStore.ensurePricesLoaded?.();
     try {
       const raw = sessionStorage.getItem('detail_productions_draft');
       if (raw) {
@@ -741,6 +906,10 @@ export default {
             if (form?.warehouse_id != null) {
               this.manualWhSelected[catId] = true;
             }
+            if (form && typeof form === 'object') {
+              form._unit_price_auto = false;
+              form._unit_price_manual = form.unit_price !== null && form.unit_price !== undefined && form.unit_price !== '';
+            }
           });
         }
         if (data.activeSections) this.activeSections = data.activeSections;
@@ -749,6 +918,7 @@ export default {
     this._syncActiveSections();
     this._pruneAndAutoActivateSections();
     this.syncAllDefaultWarehouses({ forcePartnerChanged: false });
+    this._refreshAutoFishPrices(true);
   },
   watch: {
     entryForms: { handler() { this._persistLocal(); }, deep: true },
@@ -768,6 +938,12 @@ export default {
         this.syncAllDefaultWarehouses({ forcePartnerChanged: true });
       },
     },
+    productionDate() {
+      this._refreshAutoFishPrices(false);
+    },
+    'fishTypeStore.priceVersion'() {
+      this._refreshAutoFishPrices(true);
+    },
     'auth.warehouse.list': {
       handler() {
         this.syncAllDefaultWarehouses({ forcePartnerChanged: false });
@@ -778,6 +954,7 @@ export default {
       handler() {
         this._syncActiveSections();
         this._pruneAndAutoActivateSections();
+        this._refreshAutoFishPrices(false);
       },
     },
     allDetailCats: {
@@ -795,6 +972,23 @@ export default {
     main() { return useMain(); },
     auth() { return useAuth(); },
     warehouseStore() { return useWarehouse(); },
+    fishTypeStore() { return useFishType(); },
+    productionDate() {
+      const raw = this.prodStore.production?.date;
+      if (!raw) return new Date().toISOString().slice(0, 10);
+      if (typeof raw === 'string') return raw.slice(0, 10);
+      if (raw instanceof Date && !isNaN(raw)) {
+        const y = raw.getFullYear();
+        const m = String(raw.getMonth() + 1).padStart(2, '0');
+        const d = String(raw.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      }
+      return new Date().toISOString().slice(0, 10);
+    },
+    productionCategoryId() {
+      const id = this.prodStore.production?.production_category_id;
+      return id !== null && id !== undefined && id !== '' ? Number(id) : null;
+    },
     lang() { return this.main.lang?.code || 'en'; },
     allDetailCats() {
       return useDetailProductionCategory().list.filter(d => d.production_category_id === this.prodStore.production?.production_category_id);
@@ -897,6 +1091,8 @@ export default {
         stockable_id: null,
         weight: null,
         unit_price: null,
+        _unit_price_auto: false,
+        _unit_price_manual: false,
         total_price: null,
         weight_invoice: null,
         warehouse_id: null,
@@ -1202,6 +1398,8 @@ export default {
         stockable_id: item.stockable_id,
         weight: item.weight,
         unit_price: item.unit_price,
+        _unit_price_auto: false,
+        _unit_price_manual: true,
         total_price: item.total_price,
         weight_invoice: item.weight_invoice,
         warehouse_id: item.warehouse_id,
@@ -1221,6 +1419,21 @@ export default {
       }
       this.prodStore.remove_detail(item._uid);
     },
+    resolveFishPriceRule(fishTypeId) {
+      void this.fishTypeStore.priceVersion;
+      if (!fishTypeId) return null;
+      const fn = this.fishTypeStore.resolvePriceRule;
+      if (typeof fn !== 'function') return null;
+      return fn.call(this.fishTypeStore, fishTypeId, 'production', this.productionCategoryId, this.productionDate);
+    },
+    isUnitPriceReadonly(category) {
+      void this.fishTypeStore.priceVersion;
+      if (!category || category.article_type !== 'FishType') return false;
+      const f = this.entryForms[category.id];
+      if (!f || !f.stockable_id) return false;
+      const rule = this.resolveFishPriceRule(f.stockable_id);
+      return Boolean(rule && rule.is_readonly);
+    },
     onArticleChanged(category) {
       const f = this.entryForms[category.id];
       if (!f) return;
@@ -1229,6 +1442,31 @@ export default {
         f.entry_bon = null;
         f.expected_lock_version = null;
         this.selectedLots[category.id] = null;
+      }
+      if (category.article_type === 'FishType') {
+        if (!f.stockable_id) {
+          if (f._unit_price_auto) {
+            f.unit_price = null;
+            f._unit_price_auto = false;
+            f._unit_price_manual = false;
+            this.recalcForm(category);
+          }
+          return;
+        }
+        const rule = this.resolveFishPriceRule(f.stockable_id);
+        if (rule && rule.unit_price !== null && rule.unit_price !== undefined) {
+          f.unit_price = Number(rule.unit_price);
+          f._unit_price_auto = true;
+          f._unit_price_manual = false;
+          this.recalcForm(category);
+        } else {
+          if (f._unit_price_auto) {
+            f.unit_price = null;
+            f._unit_price_auto = false;
+            this.recalcForm(category);
+          }
+          f._unit_price_manual = false;
+        }
       }
     },
     clearArticleField(category) {
@@ -1239,6 +1477,108 @@ export default {
       f.entry_bon = null;
       f.expected_lock_version = null;
       this.selectedLots[category.id] = null;
+      if (category.article_type === 'FishType' && f._unit_price_auto) {
+        f.unit_price = null;
+        f._unit_price_auto = false;
+        f._unit_price_manual = false;
+        this.recalcForm(category);
+      }
+    },
+    onUnitPriceInput(category) {
+      if (this.isUnitPriceReadonly(category)) return;
+      const f = this.entryForms[category.id];
+      if (f) {
+        f._unit_price_auto = false;
+        f._unit_price_manual = true;
+      }
+      this.recalcForm(category);
+    },
+    applyConfiguredUnitPrice(category) {
+      const f = this.entryForms[category.id];
+      if (!f || !f.stockable_id || category?.article_type !== 'FishType') return;
+      const rule = this.resolveFishPriceRule(f.stockable_id);
+      if (!rule || rule.unit_price === null || rule.unit_price === undefined) return;
+      f.unit_price = Number(rule.unit_price);
+      f._unit_price_auto = true;
+      f._unit_price_manual = false;
+      this.recalcForm(category);
+    },
+    _refreshAutoFishPrices(allowInitialFill = false) {
+      (this.allDetailCats || []).forEach(category => {
+        if (category.article_type !== 'FishType') return;
+        const f = this.entryForms[category.id];
+        if (!f || !f.stockable_id) return;
+        const rule = this.resolveFishPriceRule(f.stockable_id);
+        if (!rule || rule.unit_price === null || rule.unit_price === undefined) return;
+        const isUnset = f.unit_price === null || f.unit_price === undefined || f.unit_price === '';
+        if (f._unit_price_auto || (!f._unit_price_manual && (allowInitialFill || isUnset || rule.is_readonly))) {
+          f.unit_price = Number(rule.unit_price);
+          f._unit_price_auto = true;
+          f._unit_price_manual = false;
+          this.recalcForm(category);
+        }
+      });
+    },
+    getEntryFormPriceStatus(category) {
+      void this.fishTypeStore.priceVersion;
+      if (!category || category.article_type !== 'FishType') return null;
+      const f = this.entryForms[category.id];
+      if (!f || !f.stockable_id) return null;
+      const hasEntered = f.unit_price !== null && f.unit_price !== undefined && f.unit_price !== '' && Number.isFinite(Number(f.unit_price));
+      if (typeof this.fishTypeStore.checkPriceMismatch === 'function') {
+        const res = this.fishTypeStore.checkPriceMismatch(
+          f.stockable_id,
+          'production',
+          this.productionCategoryId,
+          this.productionDate,
+          hasEntered ? Number(f.unit_price) : null
+        );
+        if (!res || res.expected === null || res.expected === undefined) return null;
+        return {
+          ...res,
+          is_readonly: Boolean(res.is_readonly ?? res.rule?.is_readonly),
+          mismatch: hasEntered ? Boolean(res.mismatch) : false,
+          hasEntered,
+        };
+      }
+      const rule = this.resolveFishPriceRule(f.stockable_id);
+      if (!rule || rule.unit_price === null || rule.unit_price === undefined) return null;
+      const expected = Number(rule.unit_price);
+      const isReadonly = Boolean(rule.is_readonly);
+      if (!hasEntered) {
+        return { expected, is_readonly: isReadonly, mismatch: false, diff: null, direction: null, rule, hasEntered: false };
+      }
+      const diff = Math.round((Number(f.unit_price) - expected) * 100) / 100;
+      const mismatch = Math.abs(diff) >= 0.01;
+      return { expected, is_readonly: isReadonly, mismatch, diff, direction: mismatch ? (diff > 0 ? 'higher' : 'lower') : null, rule, hasEntered: true };
+    },
+    getRowPriceMismatch(item, category) {
+      void this.fishTypeStore.priceVersion;
+      const isFish = category?.article_type === 'FishType' || String(item?.stockable_type || '').includes('FishType');
+      if (!isFish || !item?.stockable_id) return null;
+      const hasEntered = item.unit_price !== null && item.unit_price !== undefined && item.unit_price !== '' && Number.isFinite(Number(item.unit_price));
+      if (!hasEntered) return null;
+      if (typeof this.fishTypeStore.checkPriceMismatch === 'function') {
+        const res = this.fishTypeStore.checkPriceMismatch(
+          item.stockable_id,
+          'production',
+          this.productionCategoryId,
+          this.productionDate,
+          Number(item.unit_price)
+        );
+        if (!res || res.expected === null || res.expected === undefined) return null;
+        return {
+          ...res,
+          is_readonly: Boolean(res.is_readonly ?? res.rule?.is_readonly),
+        };
+      }
+      return null;
+    },
+    formatSignedDiff(diff) {
+      if (diff === null || diff === undefined || !Number.isFinite(Number(diff))) return '0';
+      const n = Number(diff);
+      const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+      return `${sign}${this.main.formatDisplayNumber(Math.abs(n))}`;
     },
     onLotSelected(category, lot) {
       this.selectedLots[category.id] = lot || null;
@@ -1525,6 +1865,10 @@ export default {
 }
 .cursor-pointer {
   cursor: pointer;
+}
+.dp-restore-price-btn {
+  width: 22px !important;
+  height: 22px !important;
 }
 </style>
 

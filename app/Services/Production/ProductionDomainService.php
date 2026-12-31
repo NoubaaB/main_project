@@ -29,6 +29,7 @@ use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\FishPriceService;
 use App\Services\PlafondService;
 use App\Services\SecondaryPackagingService;
 use App\Services\Stock\StockLotLedgerService;
@@ -620,6 +621,7 @@ class ProductionDomainService
         $warnings = [];
         $overriddenFields = [];
         $normalizedDetails = [];
+        $fishPriceCheckDetails = [];
         $totalWeight = 0.0;
         $totalPrice = 0.0;
         $totalSecondaryPackagingCost = 0.0;
@@ -649,6 +651,12 @@ class ProductionDomainService
                     $fishTypeCache[$stockableId] = $stockableModel;
                 }
             }
+
+            $fishPriceCheckDetails[$idx] = [
+                'stockable_type' => $stockableType,
+                'stockable_id' => $stockableType !== null ? $stockableId : null,
+                'unit_price' => $rawDetail['unit_price'] ?? null,
+            ];
 
             $weight = isset($rawDetail['weight']) && $rawDetail['weight'] !== ''
                 ? round((float) $rawDetail['weight'], 2)
@@ -812,6 +820,32 @@ class ProductionDomainService
                 $guanoProductionWeight = round($guanoProductionWeight + $weight, 2);
             }
         }
+
+        $grandfatheredFishPrices = [];
+        if ($ignoreProductionId !== null) {
+            $existingProduction = Production::query()
+                ->whereNull('deleted_at')
+                ->find($ignoreProductionId, ['id', 'production_category_id', 'date']);
+            $existingDetails = DetailProduction::query()
+                ->where('production_id', $ignoreProductionId)
+                ->whereNull('deleted_at')
+                ->get(['stockable_type', 'stockable_id', 'unit_price']);
+            $grandfatheredFishPrices = FishPriceService::buildGrandfatheredFishPriceMultiset(
+                $existingDetails,
+                'production',
+                $existingProduction?->production_category_id !== null ? (int) $existingProduction->production_category_id : null,
+                $existingProduction?->date ? Carbon::parse($existingProduction->date)->toDateString() : null,
+                (int) $validated['production_category_id'],
+                $date
+            );
+        }
+        FishPriceService::assertReadonlyFishPrices(
+            $fishPriceCheckDetails,
+            'production',
+            (int) $validated['production_category_id'],
+            $date,
+            $grandfatheredFishPrices
+        );
 
         if ($isManualPackagingMode) {
             $manualBreakdown = SecondaryPackagingService::buildBreakdownFromPackageRows(
@@ -1064,6 +1098,7 @@ class ProductionDomainService
         $production->refresh();
         $this->loadProductionRelations($production);
         SecondaryPackagingService::attachBreakdownToProductions($production);
+        FishPriceService::attachProductionMismatches($production);
         $afterData = $production->toArray();
         $version = $this->computeProductionVersion($production);
 
@@ -1266,6 +1301,7 @@ class ProductionDomainService
         $updated->refresh();
         $this->loadProductionRelations($updated);
         SecondaryPackagingService::attachBreakdownToProductions($updated);
+        FishPriceService::attachProductionMismatches($updated);
         $afterData = $updated->toArray();
         $version = $this->computeProductionVersion($updated);
 
@@ -1391,6 +1427,7 @@ class ProductionDomainService
 
         $submitted->refresh();
         $this->loadProductionRelations($submitted);
+        FishPriceService::attachProductionMismatches($submitted);
         $afterData = $submitted->toArray();
         $version = $this->computeProductionVersion($submitted);
 

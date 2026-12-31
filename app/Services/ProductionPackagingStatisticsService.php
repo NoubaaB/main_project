@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\PackageTypePrice;
 use App\Models\Warehouse;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -226,6 +227,7 @@ class ProductionPackagingStatisticsService
         $pkgUnitPrices = !empty($pkgTypeIdsMap)
             ? SecondaryPackagingService::loadPackagingUnitPricesMap(array_keys($pkgTypeIdsMap))
             : [];
+        $priceRules = PackageTypePrice::getAllRulesCached();
 
         // Optional single batch fallback query for Step 6 (detail_productions third-party custody)
         $detailWarehousePartners = !empty($step6CandidateProductionIds)
@@ -290,14 +292,20 @@ class ProductionPackagingStatisticsService
                 continue;
             }
 
-            $warehouseId = !empty($row->warehouse_id) ? (int) $row->warehouse_id : null;
-            $unitPrice = SecondaryPackagingService::resolvePackagingUnitPrice($pkgTypeId, $warehouseId, $pkgUnitPrices);
-            $rowTotalCost = round($consumedQty * $unitPrice, 2);
-
             $ymd = substr((string) ($row->prod_date ?? ''), 0, 10);
             if ($ymd === '') {
                 $ymd = '1970-01-01';
             }
+
+            $warehouseId = !empty($row->warehouse_id) ? (int) $row->warehouse_id : null;
+            $unitPrice = SecondaryPackagingService::resolvePackagingUnitPrice(
+                $pkgTypeId,
+                $warehouseId,
+                $pkgUnitPrices,
+                $ymd,
+                $priceRules
+            );
+            $rowTotalCost = round($consumedQty * $unitPrice, 2);
             if (!isset($dateBucketCache[$ymd])) {
                 $dateBucketCache[$ymd] = $this->resolvePeriodKey($ymd, $f['granularity']);
             }

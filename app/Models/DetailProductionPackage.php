@@ -75,7 +75,22 @@ class DetailProductionPackage extends Model
         }
 
         $warehouseId = !empty($this->warehouse_id) ? (int) $this->warehouse_id : null;
-        $unitPrice = SecondaryPackagingService::resolvePackagingUnitPrice($pkgTypeId, $warehouseId);
+        $prodDate = null;
+        $rawDate = $this->relationLoaded('production')
+            ? $this->production?->date
+            : (!empty($this->production_id) ? $this->production?->date : null);
+        if ($rawDate instanceof \DateTimeInterface) {
+            $prodDate = $rawDate->format('Y-m-d');
+        } elseif ($rawDate !== null && $rawDate !== '') {
+            $prodDate = substr((string) $rawDate, 0, 10);
+        }
+
+        $unitPrice = SecondaryPackagingService::resolvePackagingUnitPrice(
+            $pkgTypeId,
+            $warehouseId,
+            null,
+            $prodDate
+        );
         $this->resolvedUnitPrice = round(max(0.0, $unitPrice), 4);
 
         return $this->resolvedUnitPrice;

@@ -64,6 +64,8 @@ export default {
       datePreset: 'this_week',
       colFilters: {}, colSorts: [], pinState: {},
       invoiceStatusFilter: 'all',
+      priceMismatchOnly: false,
+      _lastEvaluatedPriceVersion: -1,
       recentlyInvoicedIds: {},
       expanded: {},
       showAdvanced: false, showInvoice: false,
@@ -166,6 +168,7 @@ export default {
     },
     cats() { return useProductionCategory().list },
     fishFamilies() { return useFishFamily().list },
+    fishTypeStore() { return useFishType() },
     fishTypes() { return useFishType().list },
     guanoTypes() { return useGuanoType().list },
     packageTypes() { return usePackageType().list },
@@ -201,6 +204,7 @@ export default {
       let count = 0;
       if (this.searchQuery && this.searchQuery.trim()) count++;
       if (this.invoiceStatusFilter && this.invoiceStatusFilter !== 'all') count++;
+      if (this.priceMismatchOnly) count++;
       if (this.colFilters) {
         Object.values(this.colFilters).forEach(v => {
           if (Array.isArray(v) && v.length) count += v.length;
@@ -228,6 +232,7 @@ export default {
       if (this.activeAdvFilterCount > 0) return true;
       if (this.searchQuery && String(this.searchQuery).trim().length > 0) return true;
       if (this.invoiceStatusFilter && this.invoiceStatusFilter !== 'all') return true;
+      if (this.priceMismatchOnly) return true;
       if (this.colFilters && typeof this.colFilters === 'object') {
         const vals = Object.values(this.colFilters);
         for (let i = 0; i < vals.length; i++) {
@@ -311,6 +316,7 @@ export default {
         { title: this.$t('total_price'), key: 'total_price', align: 'center' },
         { title: this.$t('invoice_state'), key: '_invoice_state', align: 'center' },
         { title: this.$t('quality_control'), key: '_qc_status', align: 'center', width: 130 },
+        { title: this.$t('unit_price_status_col'), key: '_price_status', align: 'center', width: 132, skeletonType: 'chip' },
         { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, fixed: true, width: 184 },
       ]
     },
@@ -365,24 +371,37 @@ export default {
         notInvoiced: base.length - invoiced,
       };
     },
-    colFilteredItems() {
-      const base = this.spotlightBaseItems;
-      if (this.invoiceStatusFilter === 'invoiced') {
-        return base.filter(it => Boolean(it?._is_invoiced));
+    priceMismatchCount() {
+      const base = this.spotlightBaseItems || [];
+      let count = 0;
+      for (let i = 0; i < base.length; i++) {
+        const it = base[i];
+        if (this.invoiceStatusFilter === 'invoiced' && !it?._is_invoiced) continue;
+        if (this.invoiceStatusFilter === 'not_invoiced' && it?._is_invoiced) continue;
+        if (it?._has_price_mismatch) count++;
       }
-      if (this.invoiceStatusFilter === 'not_invoiced') {
-        return base.filter(it => !it?._is_invoiced);
+      return count;
+    },
+    colFilteredItems() {
+      let base = this.spotlightBaseItems;
+      if (this.invoiceStatusFilter === 'invoiced') {
+        base = base.filter(it => Boolean(it?._is_invoiced));
+      } else if (this.invoiceStatusFilter === 'not_invoiced') {
+        base = base.filter(it => !it?._is_invoiced);
+      }
+      if (this.priceMismatchOnly) {
+        base = base.filter(it => Boolean(it?._has_price_mismatch));
       }
       return base;
     },
     totalWeight() {
-      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalWeight === 'number') {
+      if (this.invoiceStatusFilter === 'all' && !this.priceMismatchOnly && this.workerTotals && typeof this.workerTotals.totalWeight === 'number') {
         return this.workerTotals.totalWeight;
       }
       return this.colFilteredItems.reduce((s, c) => s + Number(c.total_weight || 0), 0);
     },
     totalPrice() {
-      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalPrice === 'number') {
+      if (this.invoiceStatusFilter === 'all' && !this.priceMismatchOnly && this.workerTotals && typeof this.workerTotals.totalPrice === 'number') {
         return this.workerTotals.totalPrice;
       }
       return this.colFilteredItems.reduce((s, c) => s + Number(c.total_price || 0), 0);
@@ -402,7 +421,7 @@ export default {
           isDetailFiltered: false,
         };
       }
-      if (this.invoiceStatusFilter === 'all' && this.workerDetailTotals && !this.isWorkerFiltering) {
+      if (this.invoiceStatusFilter === 'all' && !this.priceMismatchOnly && this.workerDetailTotals && !this.isWorkerFiltering) {
         const dt = this.workerDetailTotals;
         return {
           weight: Number(dt.totalWeight || 0),
@@ -441,31 +460,31 @@ export default {
       return this.main.formatDisplayNumber(this.tfootSummary.price);
     },
     totalSecondaryPackagingCost() {
-      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalSecondaryPackagingCost === 'number') {
+      if (this.invoiceStatusFilter === 'all' && !this.priceMismatchOnly && this.workerTotals && typeof this.workerTotals.totalSecondaryPackagingCost === 'number') {
         return this.workerTotals.totalSecondaryPackagingCost;
       }
       return this.colFilteredItems.reduce((s, c) => s + Number(c.total_secondary_packaging_cost || 0), 0);
     },
     totalInvoiced() {
-      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalInvoiced === 'number') {
+      if (this.invoiceStatusFilter === 'all' && !this.priceMismatchOnly && this.workerTotals && typeof this.workerTotals.totalInvoiced === 'number') {
         return this.workerTotals.totalInvoiced;
       }
       return this.colFilteredItems.filter(c => c._is_invoiced).length;
     },
     totalNotInvoiced() {
-      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalNotInvoiced === 'number') {
+      if (this.invoiceStatusFilter === 'all' && !this.priceMismatchOnly && this.workerTotals && typeof this.workerTotals.totalNotInvoiced === 'number') {
         return this.workerTotals.totalNotInvoiced;
       }
       return this.colFilteredItems.filter(c => !c._is_invoiced).length;
     },
     totalInvoiceWeight() {
-      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalInvoiceWeight === 'number') {
+      if (this.invoiceStatusFilter === 'all' && !this.priceMismatchOnly && this.workerTotals && typeof this.workerTotals.totalInvoiceWeight === 'number') {
         return this.workerTotals.totalInvoiceWeight;
       }
       return this.colFilteredItems.filter(c => c._is_invoiced).reduce((s, c) => s + Number(c.total_weight || 0), 0);
     },
     totalInvoicePrice() {
-      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalInvoicePrice === 'number') {
+      if (this.invoiceStatusFilter === 'all' && !this.priceMismatchOnly && this.workerTotals && typeof this.workerTotals.totalInvoicePrice === 'number') {
         return this.workerTotals.totalInvoicePrice;
       }
       return this.colFilteredItems.filter(c => c._is_invoiced).reduce((s, c) => s + Number(c.total_price || 0), 0);
@@ -491,6 +510,7 @@ export default {
 
       if (
         this.invoiceStatusFilter === 'all' &&
+        !this.priceMismatchOnly &&
         !this.isWorkerFiltering &&
         this.workerSecondaryPackagingStats &&
         Array.isArray(this.workerSecondaryPackagingStats.components)
@@ -613,7 +633,7 @@ export default {
       };
     },
     categoryStats() {
-      if (this.invoiceStatusFilter === 'all' && this.workerCategoryStats && this.workerCategoryStats.length) {
+      if (this.invoiceStatusFilter === 'all' && !this.priceMismatchOnly && this.workerCategoryStats && this.workerCategoryStats.length) {
         return this.workerCategoryStats;
       }
       const lang = this.currentLang; const map = {};
@@ -774,9 +794,11 @@ export default {
   mounted() {
     useWarehouse().initSync?.();
     useFishProcessType().ensureLoaded?.();
+    this.fishTypeStore.ensurePricesLoaded?.();
     this._isActive = true;
     this._skipInitialActivated = true;
     this._captureQcLabelSnapshot();
+    this._capturePriceLabelSnapshot();
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     if (this.loadTableConfig) this.loadTableConfig();
     this.fetchProductions(true); this.fetchAnalytics(); this.fetchClosedYears(); mitt.on('model-changed', this.onMC);
@@ -795,10 +817,15 @@ export default {
       this._wsCatalogDirty = false;
       this.fetchProductions(true);
       this.fetchAnalytics();
-    } else if (this._wsCatalogDirty) {
-      this._wsCatalogDirty = false;
-      this._clearGroupDetailsCache();
-      this._syncWorkerAfterPatch(0);
+    } else {
+      if (Number(this.fishTypeStore?.priceVersion ?? -1) !== this._lastEvaluatedPriceVersion) {
+        this._recomputeAllPriceMismatches();
+      }
+      if (this._wsCatalogDirty) {
+        this._wsCatalogDirty = false;
+        this._clearGroupDetailsCache();
+        this._syncWorkerAfterPatch(0);
+      }
     }
   },
   deactivated() {
@@ -824,6 +851,9 @@ export default {
   },
   watch: {
     invoiceStatusFilter() {
+      if (this.resetTableScroll) this.resetTableScroll();
+    },
+    priceMismatchOnly() {
       if (this.resetTableScroll) this.resetTableScroll();
     },
     secPackDisplayMode(val) {
@@ -875,8 +905,14 @@ export default {
         this._syncWorkerAfterPatch(50);
       }
     },
+    'fishTypeStore.priceVersion'(newVal) {
+      if (Number(newVal) !== this._lastEvaluatedPriceVersion && (this._hasLoaded || (this.productions && this.productions.length))) {
+        this._recomputeAllPriceMismatches();
+      }
+    },
     currentLang() {
       this._refreshQcLabelsForLang();
+      this._refreshPriceLabelsForLang();
       this._invalidateDetailFilterCache(false);
       if (this._hasLoaded || (this.productions && this.productions.length)) {
         this._syncWorkerAfterPatch(50);
@@ -1286,6 +1322,223 @@ export default {
       }
       return Boolean(prod?.production_category?.enable_quality_control);
     },
+    _isFishTypeDetail(dc) {
+      if (!dc) return false;
+      const st = String(dc.stockable_type || '');
+      const sid = Number(dc.stockable_id ?? dc.stockable?.id ?? 0);
+      return st.includes('FishType') && sid > 0;
+    },
+    _resolveFishName(dc) {
+      const lang = this.currentLang || 'en';
+      if (dc?.stockable && typeof dc.stockable === 'object') {
+        const inlineName = dc.stockable[`name_${lang}`] || dc.stockable.name || dc.stockable.name_fr || dc.stockable.name_en;
+        if (inlineName) return inlineName;
+      }
+      const fishId = Number(dc?.stockable_id ?? dc?.stockable?.id ?? 0);
+      if (fishId > 0) {
+        const found = this.fishTypeById.get(fishId);
+        if (found) return found[`name_${lang}`] || found.name || found.name_fr || found.name_en || `#${fishId}`;
+        return `#${fishId}`;
+      }
+      return '-';
+    },
+    formatSignedPriceDiff(diff) {
+      if (diff === null || diff === undefined || !Number.isFinite(Number(diff))) return '0';
+      const n = Number(diff);
+      const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+      return `${sign}${this.main.formatDisplayNumber(Math.abs(n))}`;
+    },
+    _capturePriceLabelSnapshot() {
+      this._priceLabelSnapshot = {
+        pkg_price_mismatch: this.$t('pkg_price_mismatch'),
+        pkg_price_matches: this.$t('pkg_price_matches'),
+      };
+    },
+    _buildPriceMismatchRowFields(record) {
+      if (!this._priceLabelSnapshot) {
+        this._capturePriceLabelSnapshot();
+      }
+      const dateStr = record?.date
+        ? (typeof record.date === 'string' ? record.date.slice(0, 10) : this.fmtDate(record.date))
+        : '';
+      const categoryId = record?.production_category_id != null && record.production_category_id !== ''
+        ? Number(record.production_category_id)
+        : null;
+      const store = this.fishTypeStore;
+      const useLiveStore = Boolean(store?.pricesLoaded && typeof store?.checkPriceMismatch === 'function');
+      const rawDetails = Array.isArray(record?.detail_productions) ? record.detail_productions : [];
+      let hasConfiguredPriceLine = false;
+      const mismatchItems = [];
+
+      const mappedDetails = rawDetails.map(dc => {
+        if (!this._isFishTypeDetail(dc)) return dc;
+        const fishId = Number(dc.stockable_id ?? dc.stockable?.id ?? 0);
+        const actual = dc.unit_price !== null && dc.unit_price !== undefined && dc.unit_price !== ''
+          ? Number(dc.unit_price)
+          : null;
+
+        let expected = null;
+        let mismatch = false;
+        let diff = null;
+        let direction = null;
+        let ruleId = null;
+        let isReadonly = false;
+        let ruleStart = null;
+        let ruleEnd = null;
+
+        if (useLiveStore) {
+          const res = store.checkPriceMismatch(fishId, 'production', categoryId, dateStr, actual);
+          expected = res?.expected ?? null;
+          mismatch = Boolean(res?.mismatch);
+          diff = res?.diff ?? null;
+          direction = res?.direction ?? null;
+          ruleId = res?.rule?.id ?? dc.price_rule_id ?? null;
+          isReadonly = Boolean(res?.is_readonly ?? res?.rule?.is_readonly);
+          ruleStart = res?.rule?.date_start || null;
+          ruleEnd = res?.rule?.date_end || null;
+        } else {
+          expected = dc.expected_unit_price != null ? Number(dc.expected_unit_price) : null;
+          mismatch = Boolean(dc.price_mismatch);
+          diff = dc.price_difference != null
+            ? Number(dc.price_difference)
+            : (expected !== null && actual !== null ? Math.round((actual - expected) * 100) / 100 : null);
+          direction = dc.price_mismatch_direction || (mismatch && diff !== null ? (diff > 0 ? 'higher' : 'lower') : null);
+          ruleId = dc.price_rule_id ?? null;
+          isReadonly = Boolean(dc.price_rule_is_readonly);
+        }
+
+        if (expected !== null) {
+          hasConfiguredPriceLine = true;
+        }
+        if (mismatch) {
+          mismatchItems.push({
+            detailId: dc.id ?? null,
+            fishTypeId: fishId,
+            articleType: 'FishType',
+            name: this._resolveFishName(dc),
+            entered: actual,
+            expected,
+            diff,
+            direction,
+            ruleId,
+            isReadonly,
+            dateStart: ruleStart,
+            dateEnd: ruleEnd,
+          });
+        }
+
+        return {
+          ...dc,
+          expected_unit_price: expected,
+          price_mismatch: mismatch,
+          price_difference: diff,
+          price_mismatch_direction: direction,
+          price_rule_id: ruleId,
+          price_rule_source: expected !== null ? 'fish' : (dc.price_rule_source ?? null),
+          price_rule_is_readonly: isReadonly,
+          _price_rule_start: ruleStart,
+          _price_rule_end: ruleEnd,
+        };
+      });
+
+      let mismatchCount = mismatchItems.length;
+      let hasMismatch = mismatchCount > 0;
+      if (rawDetails.length === 0 && !useLiveStore && (record?.has_price_mismatch || record?.has_fish_price_mismatch)) {
+        hasMismatch = true;
+        mismatchCount = Number(record.price_mismatch_count || record.fish_price_mismatch_count || 1);
+      }
+
+      const priceStatus = hasMismatch
+        ? this.$t('pkg_price_mismatch')
+        : (hasConfiguredPriceLine ? this.$t('pkg_price_matches') : '-');
+
+      return {
+        detail_productions: mappedDetails,
+        has_price_mismatch: hasMismatch,
+        price_mismatch_count: mismatchCount,
+        has_fish_price_mismatch: hasMismatch,
+        fish_price_mismatch_count: mismatchCount,
+        _has_price_mismatch: hasMismatch,
+        _price_mismatch_count: mismatchCount,
+        _price_mismatch_items: mismatchItems,
+        _has_configured_price: hasConfiguredPriceLine,
+        _price_status: priceStatus,
+      };
+    },
+    _refreshPriceLabelsForLang() {
+      const oldToNew = new Map();
+      if (this._priceLabelSnapshot && typeof this._priceLabelSnapshot === 'object') {
+        for (const [key, oldLabel] of Object.entries(this._priceLabelSnapshot)) {
+          const newLabel = this.$t(key);
+          if (oldLabel && newLabel && oldLabel !== newLabel) {
+            oldToNew.set(oldLabel, newLabel);
+          }
+        }
+      }
+      const mismatchLabel = this.$t('pkg_price_mismatch');
+      const matchesLabel = this.$t('pkg_price_matches');
+      for (const row of (this.productions || [])) {
+        if (!row) continue;
+        const prevLabel = row._price_status;
+        const nextLabel = row._has_price_mismatch
+          ? mismatchLabel
+          : (row._has_configured_price ? matchesLabel : '-');
+        row._price_status = nextLabel;
+        if (prevLabel && nextLabel && prevLabel !== '-' && nextLabel !== '-' && prevLabel !== nextLabel) {
+          oldToNew.set(prevLabel, nextLabel);
+        }
+        if (Array.isArray(row._price_mismatch_items) && row._price_mismatch_items.length) {
+          row._price_mismatch_items = row._price_mismatch_items.map(m => ({
+            ...m,
+            name: this._resolveFishName({ stockable_id: m.fishTypeId }),
+          }));
+        }
+      }
+      this._capturePriceLabelSnapshot();
+      if (this.workerFilterOptions && Object.prototype.hasOwnProperty.call(this.workerFilterOptions, '_price_status')) {
+        const nextOpts = { ...this.workerFilterOptions };
+        delete nextOpts._price_status;
+        this.workerFilterOptions = nextOpts;
+      }
+      if (this.workerFilterOptionCounts && Object.prototype.hasOwnProperty.call(this.workerFilterOptionCounts, '_price_status')) {
+        const nextCounts = { ...this.workerFilterOptionCounts };
+        delete nextCounts._price_status;
+        this.workerFilterOptionCounts = nextCounts;
+      }
+      if (Array.isArray(this.colFilters?._price_status) && this.colFilters._price_status.length > 0 && oldToNew.size > 0) {
+        let changed = false;
+        const remapped = [];
+        const seen = new Set();
+        for (const val of this.colFilters._price_status) {
+          const nextVal = oldToNew.get(val) || val;
+          if (nextVal !== val) changed = true;
+          if (!seen.has(nextVal)) {
+            seen.add(nextVal);
+            remapped.push(nextVal);
+          }
+        }
+        if (changed) {
+          this.colFilters._price_status = remapped;
+        }
+      }
+    },
+    _recomputeAllPriceMismatches() {
+      this._lastEvaluatedPriceVersion = Number(this.fishTypeStore?.priceVersion ?? -1);
+      if (!Array.isArray(this.productions) || !this.productions.length) return;
+      this.productions = this.productions.map(row => {
+        const priceFields = this._buildPriceMismatchRowFields(row);
+        const updated = { ...row, ...priceFields };
+        if (updated._cachedGroupDetails) delete updated._cachedGroupDetails;
+        if (updated._cachedGroupDetailsVersion !== undefined) delete updated._cachedGroupDetailsVersion;
+        return updated;
+      });
+      this._invalidateDetailFilterCache(true);
+      if (this._isActive) {
+        this._syncWorkerAfterPatch(50);
+      } else {
+        this._wsCatalogDirty = true;
+      }
+    },
     _bucketKeyForDate(ymd) {
       if (!ymd) return '';
       if (this.chartMode === 'yearly') return ymd.slice(0, 4);
@@ -1507,6 +1760,37 @@ export default {
           }
         } else {
           this._wsDirty = true;
+        }
+      } else if (model === 'PackageTypePrice') {
+        const actorName = d.actor_name || d.user_name || '';
+        if (this._isActive) {
+          this.fetchProductions(true);
+          this.fetchAnalytics();
+          if (!isOwnActor && typeof this.triggerSummarySnackbar === 'function') {
+            this.triggerSummarySnackbar(
+              this.$t('realtime_sync'),
+              this.$t('pkg_price_modal_title') + (actorName ? ` (${actorName})` : ''),
+              '#00897B'
+            );
+          }
+        } else {
+          this._wsDirty = true;
+        }
+      } else if (model === 'FishTypePrice') {
+        const actorName = d.actor_name || d.user_name || '';
+        const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+        if (this.fishTypeStore?.pricesLoaded) {
+          this._recomputeAllPriceMismatches();
+        } else if (this._isActive) {
+          this.fetchProductions(true);
+        } else {
+          this._wsDirty = true;
+        }
+        if (!isOwnActor && this._isActive && typeof this.triggerSummarySnackbar === 'function') {
+          const detailText = actorName
+            ? `${this.$t('fish_price_modal_title')} · ${this.$t(actionKey)} (${actorName})`
+            : `${this.$t('fish_price_modal_title')} · ${this.$t(actionKey)}`;
+          this.triggerSummarySnackbar(this.$t('realtime_sync'), detailText, '#00897B');
         }
       } else if (model === 'FishProcessType' || model === 'FishType' || model === 'FishFamily') {
         this._syncCatalogRefsOnRows(model, recordData);
@@ -1769,6 +2053,7 @@ export default {
         _charge: c.charge ? `#${c.charge.id} - ${c.charge.date ? c.charge.date.slice(0, 10) : ''}` : ' -',
         ...this._computeProductionInvoiceFields(c),
         ...this._buildQcRowFields(c),
+        ...this._buildPriceMismatchRowFields(baseMapped),
       };
     },
     onDateRangeChange(val) {
@@ -1879,6 +2164,7 @@ export default {
             prods = r.data.productions || [];
           }
           if (seq !== this._fetchSeq) return;
+          this._lastEvaluatedPriceVersion = Number(this.fishTypeStore?.priceVersion ?? -1);
           this.productions = (prods || []).map(c => this.mapProduction(c));
           this._invalidateDetailFilterCache(true);
           this._cachedWorkerItems = toRaw(this.productions);
@@ -1923,6 +2209,11 @@ export default {
         }
         return item?._qc_status || this.$t('qc_not_inspected');
       }
+      if (key === '_price_status') {
+        if (item?._has_price_mismatch) return this.$t('pkg_price_mismatch');
+        if (item?._has_configured_price) return this.$t('pkg_price_matches');
+        return item?._price_status || '-';
+      }
       const v = item[key]; return v == null ? '-' : String(v);
     },
     productionTypeColor(type) {
@@ -1937,6 +2228,21 @@ export default {
         const passLabel = this.$t('qc_conformity_pass');
         const notInspectedLabel = this.$t('qc_not_inspected');
         const canonical = [passLabel, notInspectedLabel].filter(Boolean);
+        const canonicalSet = new Set(canonical);
+        const extras = new Set();
+        const baseOpts = (this.workerFilterOptions && Array.isArray(this.workerFilterOptions[key]) && this.workerFilterOptions[key].length)
+          ? this.workerFilterOptions[key]
+          : (this.productions || []).map(i => this.cellText(key, i));
+        baseOpts.forEach(v => {
+          if (v && v !== '-' && !canonicalSet.has(v)) extras.add(v);
+        });
+        const sortedExtras = [...extras].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+        return [...canonical, ...sortedExtras];
+      }
+      if (key === '_price_status') {
+        const mismatchLabel = this.$t('pkg_price_mismatch');
+        const matchesLabel = this.$t('pkg_price_matches');
+        const canonical = [mismatchLabel, matchesLabel].filter(Boolean);
         const canonicalSet = new Set(canonical);
         const extras = new Set();
         const baseOpts = (this.workerFilterOptions && Array.isArray(this.workerFilterOptions[key]) && this.workerFilterOptions[key].length)
@@ -1981,6 +2287,25 @@ export default {
         if (notInspectedLabel && baseCounts[notInspectedLabel] == null) {
           baseCounts[notInspectedLabel] = 0;
         }
+        return baseCounts;
+      }
+      if (key === '_price_status') {
+        const mismatchLabel = this.$t('pkg_price_mismatch');
+        const matchesLabel = this.$t('pkg_price_matches');
+        const hasWorkerCounts = Boolean(
+          this.workerFilterOptionCounts &&
+          this.workerFilterOptionCounts[key] &&
+          Object.keys(this.workerFilterOptionCounts[key]).length > 0
+        );
+        const baseCounts = hasWorkerCounts ? { ...this.workerFilterOptionCounts[key] } : {};
+        if (!hasWorkerCounts) {
+          (this.productions || []).forEach(i => {
+            const v = this.cellText(key, i);
+            if (v && v !== '-') baseCounts[v] = (baseCounts[v] || 0) + 1;
+          });
+        }
+        if (mismatchLabel && baseCounts[mismatchLabel] == null) baseCounts[mismatchLabel] = 0;
+        if (matchesLabel && baseCounts[matchesLabel] == null) baseCounts[matchesLabel] = 0;
         return baseCounts;
       }
       if (this.workerFilterOptionCounts && this.workerFilterOptionCounts[key]) {
@@ -2225,6 +2550,7 @@ export default {
     clearAllFilters() {
       this.searchQuery = '';
       this.invoiceStatusFilter = 'all';
+      this.priceMismatchOnly = false;
       this.colFilters = {};
       this.clearAdvFilters();
       this.resetTableScroll?.();

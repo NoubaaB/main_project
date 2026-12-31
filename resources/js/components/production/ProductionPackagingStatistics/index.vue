@@ -2050,6 +2050,7 @@ const WS_RELEVANT_MODELS = new Set([
   'DetailProduction',
   'DetailProductionPackage',
   'PackageType',
+  'PackageTypePrice',
   'Warehouse',
   'WarehouseBalance',
   'WarehouseBalanceOperation',

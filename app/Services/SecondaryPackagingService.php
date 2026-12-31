@@ -7,6 +7,7 @@ use App\Models\DetailProductionCategory;
 use App\Models\DetailProductionPackage;
 use App\Models\PackageSecondaryConfig;
 use App\Models\PackageType;
+use App\Models\PackageTypePrice;
 use App\Models\Production;
 use App\Models\StockLotMovement;
 use App\Models\User;
@@ -273,13 +274,18 @@ class SecondaryPackagingService
         iterable $packageRows,
         ?string $prodDate,
         $configsByPkg = null,
-        $pkgUnitPrices = null
+        $pkgUnitPrices = null,
+        $priceRules = null
     ): array {
         $totalBoxes = 0.0;
         $totalConsumed = 0.0;
         $totalCost = 0.0;
         $componentsByKey = [];
         $pkgNameCache = [];
+        $normalizedProdDate = self::normalizeDateString($prodDate);
+        $resolvedPriceRules = $priceRules instanceof Collection
+            ? $priceRules
+            : PackageTypePrice::getAllRulesCached();
 
         foreach ($packageRows as $pkg) {
             if (is_object($pkg) && ($pkg->deleted_at ?? null) !== null) {
@@ -322,7 +328,13 @@ class SecondaryPackagingService
             $totalBoxes = round($totalBoxes + $nbrBox, 2);
             $totalConsumed = round($totalConsumed + $consumedQty, 2);
 
-            $unitPrice = self::resolvePackagingUnitPrice($pkgTypeId, $warehouseId, $pkgUnitPrices);
+            $unitPrice = self::resolvePackagingUnitPrice(
+                $pkgTypeId,
+                $warehouseId,
+                $pkgUnitPrices,
+                $normalizedProdDate,
+                $resolvedPriceRules
+            );
             $rowTotalCost = round($consumedQty * $unitPrice, 2);
             $totalCost = round($totalCost + $rowTotalCost, 2);
 
@@ -375,8 +387,12 @@ class SecondaryPackagingService
      *
      * @return array{mode: string, nbr_box: float, consumed_quantity: float, total_cost: float, components: array<int, array<string, mixed>>}
      */
-    public static function buildProductionBreakdown(Production $production, $configsByPkg = null, $pkgUnitPrices = null): array
-    {
+    public static function buildProductionBreakdown(
+        Production $production,
+        $configsByPkg = null,
+        $pkgUnitPrices = null,
+        $priceRules = null
+    ): array {
         if (self::hasManualPackages($production)) {
             $prodDate = self::normalizeDateString($production->date) ?? now()->format('Y-m-d');
             if ($production->exists) {
@@ -386,7 +402,7 @@ class SecondaryPackagingService
                 ? $production->detailProductionPackages->filter(fn ($pkg) => $pkg->deleted_at === null)
                 : collect();
 
-            return self::buildBreakdownFromPackageRows($packages, $prodDate, null, $pkgUnitPrices);
+            return self::buildBreakdownFromPackageRows($packages, $prodDate, null, $pkgUnitPrices, $priceRules);
         }
 
         return [
@@ -433,9 +449,10 @@ class SecondaryPackagingService
         $pkgUnitPrices = !$allPackagesLoaded
             ? self::loadPackagingUnitPricesMap()
             : (!empty($pkgTypeIds) ? self::loadPackagingUnitPricesMap(array_keys($pkgTypeIds)) : null);
+        $priceRules = PackageTypePrice::getAllRulesCached();
 
         foreach ($prodList as $prod) {
-            $breakdown = self::buildProductionBreakdown($prod, null, $pkgUnitPrices);
+            $breakdown = self::buildProductionBreakdown($prod, null, $pkgUnitPrices, $priceRules);
             $prod->setResolvedSecondaryPackaging($breakdown['mode'], $breakdown);
             $prod->append(['secondary_packaging_mode', 'secondary_packaging_breakdown']);
         }
@@ -469,8 +486,12 @@ class SecondaryPackagingService
      * and the legacy BulkRecordUpdateService signature:
      *   recalculateProduction(Production $production, Collection<DetailProductionCategory> $categories, Collection<PackageSecondaryConfig> $configs)
      */
-    public static function recalculateProduction(Production $production, $configsByPkg = null, $pkgUnitPrices = null): float
-    {
+    public static function recalculateProduction(
+        Production $production,
+        $configsByPkg = null,
+        $pkgUnitPrices = null,
+        $priceRules = null
+    ): float {
         if ($configsByPkg instanceof Collection && $configsByPkg->first() instanceof DetailProductionCategory) {
             $pkgUnitPrices = null;
         }
@@ -493,7 +514,7 @@ class SecondaryPackagingService
         }
 
         if (self::hasManualPackages($production)) {
-            $breakdown = self::buildProductionBreakdown($production, null, $pkgUnitPrices);
+            $breakdown = self::buildProductionBreakdown($production, null, $pkgUnitPrices, $priceRules);
             $totalSecondaryCost = round((float) ($breakdown['total_cost'] ?? 0), 2);
         } else {
             $totalSecondaryCost = 0.0;
@@ -792,6 +813,7 @@ class SecondaryPackagingService
         $pkgUnitPrices = !empty($pkgTypeIds)
             ? self::loadPackagingUnitPricesMap(array_keys($pkgTypeIds))
             : [];
+        $priceRules = PackageTypePrice::getAllRulesCached();
 
         $productionsCount = 0;
         $detailsCount = 0;
@@ -800,6 +822,7 @@ class SecondaryPackagingService
         static::withoutObserverBroadcast(['Production', 'DetailProduction'], function () use (
             $productions,
             $pkgUnitPrices,
+            $priceRules,
             &$productionsCount,
             &$detailsCount,
             &$totalPackagingCost
@@ -807,12 +830,13 @@ class SecondaryPackagingService
             DB::transaction(function () use (
                 $productions,
                 $pkgUnitPrices,
+                $priceRules,
                 &$productionsCount,
                 &$detailsCount,
                 &$totalPackagingCost
             ): void {
                 foreach ($productions as $production) {
-                    $cost = self::recalculateProduction($production, null, $pkgUnitPrices);
+                    $cost = self::recalculateProduction($production, null, $pkgUnitPrices, $priceRules);
                     $totalPackagingCost = round($totalPackagingCost + $cost, 2);
                     $productionsCount++;
                     $detailsCount += $production->detailProductions->count();
@@ -832,9 +856,104 @@ class SecondaryPackagingService
     }
 
     /**
-     * Resolve packaging unit price from preloaded map or latest positive WarehouseBalance.
+     * Resolve packaging unit price with configured PackageTypePrice priority:
+     * - Priority 1: Active PackageTypePrice (production_unit_price) for ($packageTypeId, $productionDate).
+     * - Priority 2 (fallback): Preloaded map or latest positive WarehouseBalance lot price.
+     *
+     * @param  array<int|string, float>|Collection|null  $pkgUnitPrices
+     * @param  Collection|null                           $priceRules
      */
-    public static function resolvePackagingUnitPrice(int $packageTypeId, ?int $warehouseId = null, $pkgUnitPrices = null): float
+    public static function resolvePackagingUnitPrice(
+        int $packageTypeId,
+        ?int $warehouseId = null,
+        $pkgUnitPrices = null,
+        ?string $productionDate = null,
+        $priceRules = null
+    ): float {
+        if ($packageTypeId <= 0) {
+            return 0.0;
+        }
+
+        $normalizedDate = self::normalizeDateString($productionDate);
+        $rulesCollection = $priceRules instanceof Collection ? $priceRules : null;
+
+        $configuredPrice = PackagePriceService::resolvePrice(
+            $packageTypeId,
+            $normalizedDate,
+            'production_unit_price',
+            $rulesCollection
+        );
+        if ($configuredPrice !== null) {
+            return max(0.0, (float) $configuredPrice);
+        }
+
+        return self::resolveLotFallbackUnitPrice($packageTypeId, $warehouseId, $pkgUnitPrices);
+    }
+
+    /**
+     * Resolve packaging unit price along with its provenance source and matched rule ID.
+     *
+     * @param  array<int|string, float>|Collection|null  $pkgUnitPrices
+     * @param  Collection|null                           $priceRules
+     * @return array{unit_price: float, source: string, price_rule_id: ?int}
+     */
+    public static function resolvePackagingUnitPriceInfo(
+        int $packageTypeId,
+        ?int $warehouseId = null,
+        $pkgUnitPrices = null,
+        ?string $productionDate = null,
+        $priceRules = null
+    ): array {
+        if ($packageTypeId <= 0) {
+            return [
+                'unit_price' => 0.0,
+                'source' => 'none',
+                'price_rule_id' => null,
+            ];
+        }
+
+        $normalizedDate = self::normalizeDateString($productionDate);
+        $rules = $priceRules instanceof Collection
+            ? $priceRules
+            : PackageTypePrice::getAllRulesCached();
+
+        $rule = PackageTypePrice::resolveRuleFromCollection(
+            $rules,
+            $packageTypeId,
+            $normalizedDate,
+            'production_unit_price'
+        );
+
+        if ($rule !== null && $rule->production_unit_price !== null) {
+            return [
+                'unit_price' => max(0.0, (float) $rule->production_unit_price),
+                'source' => 'configured',
+                'price_rule_id' => (int) $rule->id,
+            ];
+        }
+
+        $fallbackPrice = self::resolveLotFallbackUnitPrice($packageTypeId, $warehouseId, $pkgUnitPrices);
+        if ($fallbackPrice > 0) {
+            return [
+                'unit_price' => $fallbackPrice,
+                'source' => 'lot_fallback',
+                'price_rule_id' => null,
+            ];
+        }
+
+        return [
+            'unit_price' => 0.0,
+            'source' => 'none',
+            'price_rule_id' => null,
+        ];
+    }
+
+    /**
+     * Fallback packaging unit price resolution from preloaded map or latest positive WarehouseBalance.
+     *
+     * @param  array<int|string, float>|Collection|null  $pkgUnitPrices
+     */
+    private static function resolveLotFallbackUnitPrice(int $packageTypeId, ?int $warehouseId = null, $pkgUnitPrices = null): float
     {
         if (is_array($pkgUnitPrices) || $pkgUnitPrices instanceof Collection) {
             $arr = $pkgUnitPrices instanceof Collection ? $pkgUnitPrices->all() : $pkgUnitPrices;

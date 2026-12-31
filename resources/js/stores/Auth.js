@@ -220,8 +220,14 @@ export const useAuth = defineStore("Auth", {
       this.supplier.list = response.data.suppliers;
       this.ship.list = response.data.ships;
       this.fish_type.list = response.data.fish_types;
+      if (Array.isArray(response.data.fish_type_prices)) {
+        this.fish_type.setPrices(response.data.fish_type_prices);
+      }
       this.fish_family.list = response.data.fish_families;
       this.package_type.list = response.data.package_types;
+      if (Array.isArray(response.data.package_type_prices)) {
+        this.package_type.setPrices(response.data.package_type_prices);
+      }
       this.guano_type.list = response.data.guano_types;
       this.warehouse.list = response.data.warehouses;
       this.warehouse.categories = response.data.warehouse_categories || [];

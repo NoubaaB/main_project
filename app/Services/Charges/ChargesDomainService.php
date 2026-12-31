@@ -26,7 +26,9 @@ use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\FishPriceService;
 use App\Services\MoroccanTaxService;
+use App\Services\PackagePriceService;
 use App\Services\PlafondService;
 use App\Services\WarehouseCacheService;
 use App\Services\WebPushService;
@@ -425,6 +427,7 @@ class ChargesDomainService
         $warnings = [];
         $overriddenFields = [];
         $normalizedDetails = [];
+        $fishPriceCheckDetails = [];
         $totalWeight = 0.0;
         $totalWeightInvoice = 0.0;
         $totalPrice = 0.0;
@@ -442,6 +445,12 @@ class ChargesDomainService
             if ($stockableType !== null && $stockableId !== null) {
                 $this->assertStockableExists($stockableType, $stockableId, "details.{$idx}");
             }
+
+            $fishPriceCheckDetails[$idx] = [
+                'stockable_type' => $stockableType,
+                'stockable_id' => $stockableType !== null ? $stockableId : null,
+                'unit_price' => $rawDetail['unit_price'] ?? null,
+            ];
 
             $weight = isset($rawDetail['weight']) && $rawDetail['weight'] !== ''
                 ? round((float) $rawDetail['weight'], 2)
@@ -505,6 +514,32 @@ class ChargesDomainService
             $totalWeightInvoice = round($totalWeightInvoice + ($weightInvoice ?? $weight), 2);
             $totalPrice = round($totalPrice + $computedLineTotal, 2);
         }
+
+        $grandfatheredFishPrices = [];
+        if ($ignoreChargeId !== null) {
+            $existingCharge = Charge::query()
+                ->whereNull('deleted_at')
+                ->find($ignoreChargeId, ['id', 'charge_category_id', 'date']);
+            $existingDetails = DetailCharge::query()
+                ->where('charge_id', $ignoreChargeId)
+                ->whereNull('deleted_at')
+                ->get(['stockable_type', 'stockable_id', 'unit_price']);
+            $grandfatheredFishPrices = FishPriceService::buildGrandfatheredFishPriceMultiset(
+                $existingDetails,
+                'charge',
+                $existingCharge?->charge_category_id !== null ? (int) $existingCharge->charge_category_id : null,
+                $existingCharge?->date ? Carbon::parse($existingCharge->date)->toDateString() : null,
+                (int) $validated['charge_category_id'],
+                $date
+            );
+        }
+        FishPriceService::assertReadonlyFishPrices(
+            $fishPriceCheckDetails,
+            'charge',
+            (int) $validated['charge_category_id'],
+            $date,
+            $grandfatheredFishPrices
+        );
 
         if ($totalWeight > $maxWeight) {
             throw ValidationException::withMessages([
@@ -717,6 +752,7 @@ class ChargesDomainService
 
         $charge->refresh();
         $this->loadChargeRelations($charge);
+        PackagePriceService::attachChargeMismatches($charge);
         $afterData = $charge->toArray();
         $version = $this->computeChargeVersion($charge);
 
@@ -882,6 +918,7 @@ class ChargesDomainService
 
         $updated->refresh();
         $this->loadChargeRelations($updated);
+        PackagePriceService::attachChargeMismatches($updated);
         $afterData = $updated->toArray();
         $version = $this->computeChargeVersion($updated);
 
@@ -1023,6 +1060,7 @@ class ChargesDomainService
 
         $submitted->refresh();
         $this->loadChargeRelations($submitted);
+        PackagePriceService::attachChargeMismatches($submitted);
         $afterData = $submitted->toArray();
         $version = $this->computeChargeVersion($submitted);
 

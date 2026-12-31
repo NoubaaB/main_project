@@ -252,6 +252,19 @@
               <v-icon start size="14">mdi-check-decagram</v-icon>
               {{ totalInvoiced }} {{ $t('invoiced') }}
             </v-chip>
+            <v-chip
+              v-if="priceMismatchCount > 0 || priceMismatchOnly"
+              size="small"
+              rounded="pill"
+              :variant="priceMismatchOnly ? 'flat' : 'tonal'"
+              color="#F59E0B"
+              class="font-weight-bold cursor-pointer"
+              :class="{ 'text-white': priceMismatchOnly }"
+              @click="priceMismatchOnly = !priceMismatchOnly"
+            >
+              <v-icon start size="14">mdi-tag-alert-outline</v-icon>
+              {{ $t('pkg_price_mismatches_filter') }} ({{ priceMismatchCount }})
+            </v-chip>
           </div>
 
           <v-btn
@@ -320,6 +333,27 @@
                 <span class="erp-spotlight-count">{{ spotlightCounts.not_invoiced }}</span>
               </button>
             </div>
+
+            <!-- Unit Price Mismatch Quick-Filter Pill -->
+            <v-btn
+              v-if="priceMismatchCount > 0 || priceMismatchOnly"
+              :variant="priceMismatchOnly ? 'flat' : 'tonal'"
+              color="#F59E0B"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn font-weight-bold"
+              :class="{ 'text-white': priceMismatchOnly }"
+              prepend-icon="mdi-tag-alert-outline"
+              @click="priceMismatchOnly = !priceMismatchOnly"
+            >
+              {{ $t('pkg_price_mismatches_filter') }}
+              <v-badge
+                :content="priceMismatchCount"
+                :color="priceMismatchOnly ? '#B45309' : '#F59E0B'"
+                inline
+                class="ml-1"
+              ></v-badge>
+            </v-btn>
 
             <v-btn
               :variant="showAdvanced ? 'flat' : 'tonal'"
@@ -1437,7 +1471,7 @@
                 <div v-else-if="h.key === 'actions'" class="d-flex align-center justify-center ga-1">
                   <div v-for="a in 3" :key="a" class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
                 </div>
-                <div v-else-if="['charge_category_id', '_tracking', '_onp_tracking', '_fishery', '_origin', '_ship', '_trucks', '_invoice_state', '_qc_status'].includes(h.key)" class="skel-bone skel-pill mx-auto" style="width: 85px; height: 20px;"></div>
+                <div v-else-if="['charge_category_id', '_tracking', '_onp_tracking', '_fishery', '_origin', '_ship', '_trucks', '_invoice_state', '_qc_status', '_price_status'].includes(h.key)" class="skel-bone skel-pill mx-auto" style="width: 85px; height: 20px;"></div>
                 <div v-else class="skel-bone mx-auto" style="width: 75%; height: 13px;"></div>
               </td>
             </tr>
@@ -1526,7 +1560,32 @@
                 <!-- weight/price -->
                 <template v-else-if="h.key==='total_weight'">{{ main.formatDisplayNumber(item.total_weight) }} Kg</template>
                 <template v-else-if="h.key==='_total_weight_invoice' || h.key==='total_weight_invoice'">{{ main.formatDisplayNumber(item._total_weight_invoice ?? item.total_weight_invoice ?? 0) }} Kg</template>
-                <template v-else-if="h.key==='total_price'">{{ main.formatDisplayNumber(item.total_price) }} {{ main.currency }}</template>
+                <template v-else-if="h.key==='total_price'">
+                  <div class="d-inline-flex align-center justify-center ga-1">
+                    <span>{{ main.formatDisplayNumber(item.total_price) }} {{ main.currency }}</span>
+                    <v-tooltip
+                      v-if="item._has_price_mismatch && !isColumnVisible('_price_status')"
+                      location="top"
+                      max-width="360"
+                    >
+                      <template #activator="{ props: tpTip }">
+                        <span
+                          v-bind="tpTip"
+                          class="lc-price-mismatch-dot cursor-pointer"
+                          @click.stop="toggleExpand(item.id)"
+                        >
+                          <v-icon size="13" color="#F59E0B">mdi-tag-alert-outline</v-icon>
+                        </span>
+                      </template>
+                      <div class="text-caption">
+                        <div class="font-weight-bold mb-1">{{ $t('unit_price_mismatch_banner_title') }}</div>
+                        <div v-for="(m, mi) in (item._price_mismatch_items || [])" :key="'tp-pm-' + mi">
+                          <strong>{{ m.name }}</strong>: {{ $t('pkg_price_entered_label') }} {{ main.formatDisplayNumber(m.entered) }} vs {{ $t('pkg_price_configured_label') }} {{ main.formatDisplayNumber(m.expected) }} · Δ {{ formatSignedPriceDiff(m.diff) }} {{ main.currency }}
+                        </div>
+                      </div>
+                    </v-tooltip>
+                  </div>
+                </template>
                 <!-- invoice state -->
                 <template v-else-if="h.key==='_invoice_state'">
                   <v-tooltip v-if="item._is_invoiced" location="top">
@@ -1600,6 +1659,42 @@
                     </v-tooltip>
                     <span v-else class="text-grey">-</span>
                   </template>
+                  <span v-else class="text-grey">-</span>
+                </template>
+                <!-- unit price status -->
+                <template v-else-if="h.key==='_price_status'">
+                  <v-tooltip v-if="item._has_price_mismatch" location="top" max-width="380">
+                    <template #activator="{ props: pmTip }">
+                      <v-chip
+                        v-bind="pmTip"
+                        size="x-small"
+                        color="#F59E0B"
+                        variant="tonal"
+                        prepend-icon="mdi-tag-alert-outline"
+                        class="font-weight-bold cursor-pointer"
+                        @click.stop="toggleExpand(item.id)"
+                      >
+                        <span>{{ $t('pkg_price_mismatch') }}</span>
+                        <span v-if="item._price_mismatch_count > 0" class="ml-1 font-weight-black">({{ item._price_mismatch_count }})</span>
+                      </v-chip>
+                    </template>
+                    <div class="text-caption">
+                      <div class="font-weight-bold mb-1">{{ $t('unit_price_mismatch_banner_title') }}</div>
+                      <div v-for="(m, mi) in (item._price_mismatch_items || [])" :key="'pm-' + mi" class="mb-1">
+                        <strong>{{ m.name }}</strong>: {{ $t('pkg_price_entered_label') }} {{ main.formatDisplayNumber(m.entered) }} vs {{ $t('pkg_price_configured_label') }} {{ main.formatDisplayNumber(m.expected) }} · Δ {{ formatSignedPriceDiff(m.diff) }} {{ main.currency }}
+                      </div>
+                    </div>
+                  </v-tooltip>
+                  <v-chip
+                    v-else-if="item._has_configured_price || item._has_configured_pkg_price"
+                    size="x-small"
+                    color="#10B981"
+                    variant="tonal"
+                    prepend-icon="mdi-tag-check-outline"
+                    class="font-weight-medium"
+                  >
+                    {{ $t('pkg_price_matches') }}
+                  </v-chip>
                   <span v-else class="text-grey">-</span>
                 </template>
                 <!-- actions -->
@@ -1717,7 +1812,7 @@
                 <div v-for="(grp,gi) in groupDetails(item)" :key="gi" class="lc-detail-group mb-2">
                   <div class="lc-detail-group-header"><v-icon size="16" color="#42A5F5" class="mr-1">mdi-tag</v-icon><b>{{ grp.category?grp.category[`name_${currentLang}`]||grp.category.name:'-' }}</b></div>
                   <table class="lc-detail-table"><thead><tr><th>{{ $t('classification') }}</th><th>{{ $t('product') }}</th><th>{{ $t('product_family') }}</th><th>{{ $t('fish_process_type') }}</th><th>{{ $t('warehouse') }}</th><th>{{ $t('total_weight') }} (Kg)</th><th>{{ $t('total_weight_invoice') }} (Kg)</th><th>{{ $t('gap') }}</th><th>{{ $t('unit_price') }}</th><th>{{ $t('total_price') }}</th><th>{{ $t('package_type') }}</th><th>{{ $t('total_package_count') }}</th></tr></thead>
-                  <tbody><tr v-for="(dc, dcIdx) in grp.items" :key="dc.id ?? dcIdx">
+                  <tbody><tr v-for="(dc, dcIdx) in grp.items" :key="dc.id ?? dcIdx" :class="{ 'lc-detail-row--price-mismatch': dc.price_mismatch }">
                     <td><v-chip size="x-small" color="#42A5F5" variant="tonal">{{ dc.stockable_type||$t('text') }}</v-chip></td>
                     <td class="font-weight-bold">{{ articleName(dc) }}</td><td>{{ articleFamily(dc) }}</td>
                     <td>
@@ -1737,7 +1832,40 @@
                     <td>{{ main.formatDisplayNumber(dc.weight) }}</td>
                     <td>{{ main.formatDisplayNumber(dc.weight_invoice) }}</td>
                     <td><v-chip size="x-small" :color="Math.abs(Number(dc.weight||0)-Number(dc.weight_invoice||0))<0.01?'success':'warning'" variant="tonal">{{ main.formatDisplayNumber(Math.abs(Number(dc.weight||0)-Number(dc.weight_invoice||0))) }}</v-chip></td>
-                    <td>{{ main.formatDisplayNumber(dc.unit_price) }}</td><td>{{ main.formatDisplayNumber(dc.total_price) }}</td>
+                    <td>
+                      <div class="d-inline-flex align-center justify-center ga-1 flex-wrap">
+                        <span class="fnm-currency-num">{{ main.formatDisplayNumber(dc.unit_price) }}</span>
+                        <v-tooltip v-if="dc.price_mismatch && dc.expected_unit_price != null" location="top">
+                          <template #activator="{ props: dpmTip }">
+                            <v-chip
+                              v-bind="dpmTip"
+                              size="x-small"
+                              color="#F59E0B"
+                              variant="tonal"
+                              prepend-icon="mdi-tag-alert-outline"
+                              class="font-weight-bold fnm-currency-num"
+                            >
+                              vs {{ main.formatDisplayNumber(dc.expected_unit_price) }}
+                            </v-chip>
+                          </template>
+                          <div class="text-caption">
+                            <div class="font-weight-bold">{{ $t('pkg_price_mismatch') }}</div>
+                            <div>{{ $t('pkg_price_entered_label') }}: {{ main.formatDisplayNumber(dc.unit_price) }} {{ main.currency }}</div>
+                            <div>{{ $t('pkg_price_configured_label') }}: {{ main.formatDisplayNumber(dc.expected_unit_price) }} {{ main.currency }}</div>
+                            <div>{{ $t('pkg_price_diff_label') }}: Δ {{ formatSignedPriceDiff(dc.price_difference) }} {{ main.currency }}</div>
+                            <div v-if="dc._price_rule_start" class="opacity-80 mt-1">
+                              {{ main.formateDate(dc._price_rule_start) }} → {{ dc._price_rule_end ? main.formateDate(dc._price_rule_end) : $t('ongoing') }}
+                            </div>
+                          </div>
+                        </v-tooltip>
+                        <v-tooltip v-else-if="dc.price_rule_is_readonly && dc.expected_unit_price != null" location="top">
+                          <template #activator="{ props: lockTip }">
+                            <v-icon v-bind="lockTip" size="12" color="#42A5F5">mdi-lock-outline</v-icon>
+                          </template>
+                          <span>{{ $t('fish_price_readonly_locked_hint') }}</span>
+                        </v-tooltip>
+                      </div>
+                    </td><td>{{ main.formatDisplayNumber(dc.total_price) }}</td>
                     <td>{{ dc.package_type?dc.package_type.name:'N/A' }}</td>
                     <td><v-chip v-if="dc.nbr_box" size="x-small" color="teal" variant="tonal"><v-icon size="12" class="mr-1">mdi-package-variant</v-icon>{{ dc.nbr_box }}</v-chip><span v-else>-</span></td>
                   </tr></tbody>
@@ -1997,6 +2125,7 @@ export default {
       return {
         ...tableConfigMixin.computed.defaultColWidths.call(this),
         _qc_status: 130,
+        _price_status: 132,
       };
     },
   },
@@ -2144,6 +2273,9 @@ export default {
 .lc-detail-table{width:100%;border-collapse:collapse;font-size:12px}
 .lc-detail-table th{padding:6px 10px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;opacity:.6;text-align:center;border-bottom:1px solid rgba(var(--v-border-color),.1)}
 .lc-detail-table td{padding:6px 10px;text-align:center;border-bottom:1px solid rgba(var(--v-border-color),.05)}
+.lc-detail-row--price-mismatch{background:rgba(245,158,11,.08)!important;box-shadow:inset 3px 0 0 #F59E0B}
+:deep(.v-theme--dark) .lc-detail-row--price-mismatch,.v-theme--dark .lc-detail-row--price-mismatch{background:rgba(245,158,11,.15)!important}
+.lc-price-mismatch-dot{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:9999px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.36)}
 .lc-detail-foot td{padding:8px 10px;background:rgba(25,118,210,.04);border-top:1px solid rgba(25,118,210,.15)}
 .lc-panel-card{border:1.5px solid rgba(25,118,210,.12);border-radius:14px;padding:12px;background:rgba(var(--v-theme-surface),1)}
 .lc-panel-header{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;opacity:.7;margin-bottom:8px;display:flex;align-items:center}
