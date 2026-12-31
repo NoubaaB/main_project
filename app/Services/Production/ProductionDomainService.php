@@ -16,9 +16,7 @@ use App\Models\FiscalYearClosing;
 use App\Models\GuanoType;
 use App\Models\Notification;
 use App\Models\Origin;
-use App\Models\PackageSecondaryConfig;
 use App\Models\PackageType;
-use App\Models\PackageTypeComponent;
 use App\Models\Production;
 use App\Models\ProductionCategory;
 use App\Models\QualityControl;
@@ -617,12 +615,8 @@ class ProductionDomainService
         }
 
         $categories = DetailProductionCategory::query()->whereNull('deleted_at')->get()->keyBy('id');
-        $configs = PackageSecondaryConfig::query()
-            ->whereNull('deleted_at')
-            ->orderBy('date_start', 'desc')
-            ->orderBy('id', 'desc')
-            ->get();
 
+        $isManualPackagingMode = $enableDetailPackage && !empty($normalizedPackageDetails);
         $warnings = [];
         $overriddenFields = [];
         $normalizedDetails = [];
@@ -761,11 +755,13 @@ class ProductionDomainService
                 }
             }
 
-            $enriched = $this->secondaryPackagingService->enrichDetail([
+            $enriched = SecondaryPackagingService::enrichDetail([
                 'detail_production_category_id' => $detailCategoryId,
+                'stockable_type' => $stockableType,
+                'warehouse_operation' => $warehouseOp,
                 'package_type_id' => $packageTypeId,
                 'nbr_box' => $nbrBox,
-            ], $date, $categories, $configs);
+            ], $date, $categories, null, $isManualPackagingMode);
 
             $computedSecCost = round((float) ($enriched['secondary_packaging_cost'] ?? 0), 2);
             $computedSecDetails = $enriched['secondary_packaging_details'] ?? null;
@@ -815,6 +811,15 @@ class ProductionDomainService
             } elseif ($stockableType === 'GuanoType') {
                 $guanoProductionWeight = round($guanoProductionWeight + $weight, 2);
             }
+        }
+
+        if ($isManualPackagingMode) {
+            $manualBreakdown = SecondaryPackagingService::buildBreakdownFromPackageRows(
+                $normalizedPackageDetails,
+                $date,
+                null
+            );
+            $totalSecondaryPackagingCost = round((float) ($manualBreakdown['total_cost'] ?? 0), 2);
         }
 
         if ($totalWeight > $maxWeight) {
@@ -1027,13 +1032,10 @@ class ProductionDomainService
                     foreach (($normalized['package_details'] ?? []) as $pkg) {
                         $createdPackages[] = $production->detailProductionPackages()->create($pkg);
                     }
-                    $skipImplicitPackaging = !empty($normalized['enable_detail_package']) && !empty($createdPackages);
 
-                    $totalSecondaryCost = 0.0;
                     foreach ($normalized['details'] as $detail) {
-                        $totalSecondaryCost += (float) ($detail['secondary_packaging_cost'] ?? 0);
                         $dp = $production->detailProductions()->create($detail);
-                        $this->processWarehouseOperation($dp, $production, $skipImplicitPackaging);
+                        $this->processWarehouseOperation($dp, $production, $actor);
                     }
 
                     foreach ($createdPackages as $pkg) {
@@ -1043,13 +1045,15 @@ class ProductionDomainService
                     $production->forceFill([
                         'total_weight' => $totals['total_weight'],
                         'total_price' => $totals['total_price'],
-                        'total_secondary_packaging_cost' => round($totalSecondaryCost, 2),
                         'total_packaging_consumed' => round((float) ($totals['total_packaging_consumed'] ?? 0), 2),
                         'allow_invoice' => false,
                         'supplier_invoice_id' => null,
                         'client_invoice_id' => null,
                     ])->save();
 
+                    $production->unsetRelation('detailProductions');
+                    $production->unsetRelation('detailProductionPackages');
+                    SecondaryPackagingService::recalculateProduction($production);
                     $this->computeEquilibrium($production);
 
                     return $production;
@@ -1059,6 +1063,7 @@ class ProductionDomainService
 
         $production->refresh();
         $this->loadProductionRelations($production);
+        SecondaryPackagingService::attachBreakdownToProductions($production);
         $afterData = $production->toArray();
         $version = $this->computeProductionVersion($production);
 
@@ -1220,13 +1225,10 @@ class ProductionDomainService
                     foreach (($normalized['package_details'] ?? []) as $pkg) {
                         $createdPackages[] = $locked->detailProductionPackages()->create($pkg);
                     }
-                    $skipImplicitPackaging = !empty($normalized['enable_detail_package']) && !empty($createdPackages);
 
-                    $totalSecondaryCost = 0.0;
                     foreach ($normalized['details'] as $detail) {
-                        $totalSecondaryCost += (float) ($detail['secondary_packaging_cost'] ?? 0);
                         $dp = $locked->detailProductions()->create($detail);
-                        $this->processWarehouseOperation($dp, $locked, $skipImplicitPackaging);
+                        $this->processWarehouseOperation($dp, $locked, $actor);
                     }
 
                     foreach ($createdPackages as $pkg) {
@@ -1236,13 +1238,15 @@ class ProductionDomainService
                     $locked->forceFill([
                         'total_weight' => $totals['total_weight'],
                         'total_price' => $totals['total_price'],
-                        'total_secondary_packaging_cost' => round($totalSecondaryCost, 2),
                         'total_packaging_consumed' => round((float) ($totals['total_packaging_consumed'] ?? 0), 2),
                         'allow_invoice' => false,
                         'supplier_invoice_id' => null,
                         'client_invoice_id' => null,
                     ])->save();
 
+                    $locked->unsetRelation('detailProductions');
+                    $locked->unsetRelation('detailProductionPackages');
+                    SecondaryPackagingService::recalculateProduction($locked);
                     $this->computeEquilibrium($locked);
 
                     return [
@@ -1261,6 +1265,7 @@ class ProductionDomainService
 
         $updated->refresh();
         $this->loadProductionRelations($updated);
+        SecondaryPackagingService::attachBreakdownToProductions($updated);
         $afterData = $updated->toArray();
         $version = $this->computeProductionVersion($updated);
 
@@ -1879,8 +1884,11 @@ class ProductionDomainService
     /**
      * Exact parity with ProductionController::processWarehouseOperation().
      */
-    private function processWarehouseOperation(DetailProduction $dp, Production $production, ?bool $skipImplicitPackagingDeduction = null): void
-    {
+    private function processWarehouseOperation(
+        DetailProduction $dp,
+        Production $production,
+        ?User $actor = null
+    ): void {
         $dp->loadMissing(['detailProductionCategory', 'warehouse']);
         if ($dp->warehouse_id) {
             $assignedWh = $dp->warehouse ?: Warehouse::withTrashed()->find($dp->warehouse_id);
@@ -1998,232 +2006,41 @@ class ProductionDomainService
                 }
             }
         }
-
-        // 2. Secondary Packaging Stock-out FIFO
-        if ($skipImplicitPackagingDeduction === null) {
-            $production->loadMissing('productionCategory');
-            $skipImplicitPackagingDeduction = (bool) ($production->productionCategory?->enable_detail_package ?? false)
-                && $production->detailProductionPackages()->whereNull('deleted_at')->exists();
-        }
-
-        $category = $dp->detailProductionCategory;
-        if (!$skipImplicitPackagingDeduction && (!$category || $category->allow_secondary_packaging || $category->allow_package_type || $category->allow_nbr_box)) {
-            $targetWarehouseId = null;
-            if ($dp->warehouse_id && $dp->warehouse && !$dp->warehouse->isSparePartsStock()) {
-                $targetWarehouseId = $dp->warehouse_id;
-            }
-            if (!$targetWarehouseId) {
-                $effWarehouse = Warehouse::merchandise()->where('allow_production_effect', true)->first();
-                if ($effWarehouse) {
-                    $targetWarehouseId = $effWarehouse->id;
-                }
-            }
-
-            $packageTypeId = $dp->package_type_id;
-            $nbrBox = (float) ($dp->nbr_box ?? 0);
-            if ($packageTypeId && $nbrBox > 0) {
-                $rawDeductions = [];
-
-                $directLinks = PackageTypeComponent::where('package_type_id', $packageTypeId)->get();
-                foreach ($directLinks as $link) {
-                    $rawDeductions[] = [
-                        'package_type_id' => $link->target_package_type_id,
-                        'count' => $nbrBox * (float) ($link->multiplier ?? 1.0),
-                    ];
-                }
-
-                $parentLinks = PackageTypeComponent::where('target_package_type_id', $packageTypeId)->get();
-                foreach ($parentLinks as $link) {
-                    $rawDeductions[] = [
-                        'package_type_id' => $link->package_type_id,
-                        'count' => $nbrBox * (float) ($link->multiplier ?? 1.0),
-                    ];
-                }
-
-                $secConfig = PackageSecondaryConfig::getConfigForPackageAndDate($packageTypeId, $production->date);
-                if ($secConfig) {
-                    foreach ($secConfig->resolved_components as $comp) {
-                        $cQte = (float) ($comp['qte'] ?? 0);
-                        if ($cQte > 0) {
-                            $cName = trim($comp['name'] ?? '');
-                            $cKey = trim($comp['key'] ?? '');
-
-                            $matchedPkg = null;
-                            if ($cName !== '') {
-                                $matchedPkg = PackageType::where('name_fr', 'LIKE', '%' . $cName . '%')
-                                    ->orWhere('name_en', 'LIKE', '%' . $cName . '%')
-                                    ->orWhere('name_es', 'LIKE', '%' . $cName . '%')
-                                    ->first();
-                            }
-                            if (!$matchedPkg && $cKey !== '') {
-                                $matchedPkg = PackageType::where('name_fr', 'LIKE', '%' . $cKey . '%')
-                                    ->orWhere('name_en', 'LIKE', '%' . $cKey . '%')
-                                    ->orWhere('name_es', 'LIKE', '%' . $cKey . '%')
-                                    ->first();
-                            }
-                            if ($matchedPkg && $matchedPkg->id !== $packageTypeId) {
-                                $rawDeductions[] = [
-                                    'package_type_id' => $matchedPkg->id,
-                                    'count' => $nbrBox * $cQte,
-                                ];
-                            }
-                        }
-                    }
-                }
-
-                if (empty($rawDeductions)) {
-                    $rawDeductions[] = [
-                        'package_type_id' => $packageTypeId,
-                        'count' => $nbrBox,
-                    ];
-                }
-
-                $groupedDeductions = [];
-                foreach ($rawDeductions as $item) {
-                    $pid = $item['package_type_id'];
-                    if (!isset($groupedDeductions[$pid])) {
-                        $groupedDeductions[$pid] = 0;
-                    }
-                    $groupedDeductions[$pid] += $item['count'];
-                }
-
-                foreach ($groupedDeductions as $pTypeId => $remainingToDeduct) {
-                    $query = WarehouseBalance::where(function ($q) use ($pTypeId) {
-                        $q->where(function ($q2) use ($pTypeId) {
-                            $q2->whereIn('stockable_type', ['PackageType', 'App\\Models\\PackageType'])
-                                ->where('stockable_id', $pTypeId);
-                        })->orWhere('package_type_id', $pTypeId);
-                    })
-                        ->whereHas('warehouse', fn ($w) => $w->merchandise())
-                        ->where('warehouse_operation', 'stock_in')
-                        ->where('is_finished', false);
-
-                    if ($targetWarehouseId) {
-                        $query->where('warehouse_id', $targetWarehouseId);
-                    }
-
-                    $packageBalances = $query->orderBy('date', 'asc')
-                        ->orderBy('id', 'asc')
-                        ->get();
-
-                    if ($packageBalances->isEmpty() && $targetWarehouseId) {
-                        $packageBalances = WarehouseBalance::where(function ($q) use ($pTypeId) {
-                            $q->where(function ($q2) use ($pTypeId) {
-                                $q2->whereIn('stockable_type', ['PackageType', 'App\\Models\\PackageType'])
-                                    ->where('stockable_id', $pTypeId);
-                            })->orWhere('package_type_id', $pTypeId);
-                        })
-                            ->whereHas('warehouse', fn ($w) => $w->merchandise())
-                            ->where('warehouse_operation', 'stock_in')
-                            ->where('is_finished', false)
-                            ->orderBy('date', 'asc')
-                            ->orderBy('id', 'asc')
-                            ->get();
-                    }
-
-                    foreach ($packageBalances as $packageBalance) {
-                        if ($remainingToDeduct <= 0) {
-                            break;
-                        }
-                        $alreadyOut = (float) $packageBalance->operations()->sum('package_count');
-                        $avail = max(0, (float) ($packageBalance->package_count ?? 0) - $alreadyOut);
-                        if ($avail <= 0) {
-                            continue;
-                        }
-
-                        $deductCount = min($remainingToDeduct, $avail);
-                        WarehouseBalanceOperation::create([
-                            'warehouse_balance_id' => $packageBalance->id,
-                            'date' => $production->date,
-                            'weight' => 0,
-                            'unit_price' => $packageBalance->unit_price ?? 0,
-                            'total_price' => round(($packageBalance->unit_price ?? 0) * $deductCount, 2),
-                            'package_count' => $deductCount,
-                            'source_type' => 'DetailProduction',
-                            'source_id' => $dp->id,
-                            'client_name' => $clientName ?: null,
-                        ]);
-                        $packageBalance->recalculateRemaining();
-                        $remainingToDeduct -= $deductCount;
-                    }
-                }
-            }
-        }
     }
 
     private function processPackageWarehouseOperation(DetailProductionPackage $pkg, Production $production, ?User $actor = null): void
     {
-        if (!$pkg->warehouse_id || (float) $pkg->consumed_quantity <= 0) {
+        $qty = $pkg->effectiveConsumedQuantity();
+        if ($qty <= 0) {
             return;
         }
 
-        $warehouse = Warehouse::whereNull('deleted_at')->find($pkg->warehouse_id);
-        if (!$warehouse || !$warehouse->isMerchandiseStock()) {
+        $explicitWarehouseId = !empty($pkg->warehouse_id) ? (int) $pkg->warehouse_id : null;
+        $targetWarehouseId = $explicitWarehouseId ?? SecondaryPackagingService::resolveDefaultPackagingWarehouseId();
+        if (!$targetWarehouseId) {
+            return;
+        }
+
+        $warehouse = Warehouse::whereNull('deleted_at')->find($targetWarehouseId);
+        if (!$warehouse || !$warehouse->isMerchandiseStock() || !DetailStockRegimeValidator::isPackagingWarehouse($warehouse)) {
             return;
         }
 
         $production->loadMissing(['client']);
         $productionTracking = $production->production_tracking_number[0] ?? null;
         $clientName = $production->client?->name ?? '';
-        $ledger = app(StockLotLedgerService::class);
 
-        $pTypeId = (int) $pkg->package_type_id;
-        $remainingToDeduct = round((float) $pkg->consumed_quantity, 2);
-
-        $packageBalances = WarehouseBalance::where(function ($q) use ($pTypeId) {
-                $q->where(function ($q2) use ($pTypeId) {
-                    $q2->whereIn('stockable_type', ['PackageType', 'App\\Models\\PackageType'])
-                        ->where('stockable_id', $pTypeId);
-                })->orWhere('package_type_id', $pTypeId);
-            })
-            ->where('warehouse_id', $pkg->warehouse_id)
-            ->where('warehouse_operation', 'stock_in')
-            ->where('is_finished', false)
-            ->orderBy('date', 'asc')
-            ->orderBy('id', 'asc')
-            ->get();
-
-        foreach ($packageBalances as $packageBalance) {
-            if ($remainingToDeduct <= 0.001) {
-                break;
-            }
-            $alreadyOut = (float) $packageBalance->operations()->whereNull('deleted_at')->sum('package_count');
-            $avail = max(0.0, round((float) ($packageBalance->package_count ?? 0) - $alreadyOut, 2));
-            if ($avail <= 0.001) {
-                continue;
-            }
-
-            $deductCount = round(min($remainingToDeduct, $avail), 2);
-            if (WarehouseBalance::normalizeStockableType((string) $packageBalance->stockable_type) === 'PackageType') {
-                $ledger->recordExit([
-                    'warehouse_balance_id' => $packageBalance->id,
-                    'weight' => 0,
-                    'package_count' => $deductCount,
-                    'unit_price' => $packageBalance->unit_price ?? 0,
-                    'total_price' => round(($packageBalance->unit_price ?? 0) * $deductCount, 2),
-                    'movement_type' => StockLotMovement::TYPE_PRODUCTION_CONSUMPTION,
-                    'movement_date' => $production->date,
-                    'reference_code' => $productionTracking ?? "PROD-{$production->id}",
-                    'source_type' => 'DetailProductionPackage',
-                    'source_id' => $pkg->id,
-                    'client_name' => $clientName ?: null,
-                ], $actor);
-            } else {
-                WarehouseBalanceOperation::create([
-                    'warehouse_balance_id' => $packageBalance->id,
-                    'date' => $production->date,
-                    'weight' => 0,
-                    'unit_price' => $packageBalance->unit_price ?? 0,
-                    'total_price' => round(($packageBalance->unit_price ?? 0) * $deductCount, 2),
-                    'package_count' => $deductCount,
-                    'source_type' => 'DetailProductionPackage',
-                    'source_id' => $pkg->id,
-                    'client_name' => $clientName ?: null,
-                ]);
-                $packageBalance->recalculateRemaining();
-            }
-            $remainingToDeduct = round($remainingToDeduct - $deductCount, 2);
-        }
+        SecondaryPackagingService::deductPackagingBalances((int) $pkg->package_type_id, $qty, [
+            'warehouse_id' => $targetWarehouseId,
+            'strict_warehouse' => $explicitWarehouseId !== null,
+            'allow_legacy_effect_fallback' => false,
+            'movement_type' => StockLotMovement::TYPE_PRODUCTION_CONSUMPTION,
+            'movement_date' => $production->date,
+            'reference_code' => $productionTracking ?? "PROD-{$production->id}",
+            'source_type' => 'DetailProductionPackage',
+            'source_id' => $pkg->id,
+            'client_name' => $clientName ?: null,
+        ], $actor);
     }
 
     /**
@@ -2235,12 +2052,22 @@ class ProductionDomainService
         $ledger = app(StockLotLedgerService::class);
         $details = $production->detailProductions()->whereNull('deleted_at')->get();
         foreach ($details as $dp) {
+            $ledger->reverseBySource(
+                'DetailProduction',
+                (int) $dp->id,
+                "Production #{$production->id} reversed",
+                $actor
+            );
+
+            // Clean up any remaining non-ledger direct WarehouseBalance / WarehouseBalanceOperation rows
             WarehouseBalance::where('source_type', 'DetailProduction')
                 ->where('source_id', $dp->id)
+                ->whereNull('deleted_at')
                 ->delete();
 
             $ops = WarehouseBalanceOperation::where('source_type', 'DetailProduction')
                 ->where('source_id', $dp->id)
+                ->whereNull('deleted_at')
                 ->get();
             foreach ($ops as $op) {
                 $balance = $op->warehouseBalance;
@@ -2254,22 +2081,22 @@ class ProductionDomainService
         if (Schema::hasTable('detail_production_packages')) {
             $pkgRows = $production->detailProductionPackages()->whereNull('deleted_at')->get();
             foreach ($pkgRows as $pkg) {
-                $reversals = $ledger->reverseBySource(
+                $ledger->reverseBySource(
                     'DetailProductionPackage',
                     (int) $pkg->id,
                     "Production #{$production->id} reversed",
                     $actor
                 );
-                if (empty($reversals)) {
-                    $ops = WarehouseBalanceOperation::where('source_type', 'DetailProductionPackage')
-                        ->where('source_id', $pkg->id)
-                        ->get();
-                    foreach ($ops as $op) {
-                        $balance = $op->warehouseBalance;
-                        $op->delete();
-                        if ($balance) {
-                            $balance->recalculateRemaining();
-                        }
+
+                $ops = WarehouseBalanceOperation::where('source_type', 'DetailProductionPackage')
+                    ->where('source_id', $pkg->id)
+                    ->whereNull('deleted_at')
+                    ->get();
+                foreach ($ops as $op) {
+                    $balance = $op->warehouseBalance;
+                    $op->delete();
+                    if ($balance) {
+                        $balance->recalculateRemaining();
                     }
                 }
             }
@@ -2965,13 +2792,10 @@ class ProductionDomainService
             if (!empty($d['warehouse_id']) && !empty($d['warehouse_operation']) && !empty($d['stockable_type']) && !empty($d['stockable_id'])) {
                 return true;
             }
-            if (!empty($d['package_type_id']) && (float) ($d['nbr_box'] ?? 0) > 0) {
-                return true;
-            }
         }
 
         foreach ($packageDetails as $pkg) {
-            if (!empty($pkg['warehouse_id']) && (float) ($pkg['consumed_quantity'] ?? $pkg['nbr_box'] ?? 0) > 0) {
+            if ((float) ($pkg['consumed_quantity'] ?? $pkg['nbr_box'] ?? 0) > 0) {
                 return true;
             }
         }

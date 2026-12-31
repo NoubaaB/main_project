@@ -217,16 +217,28 @@
                   v-if="selectedCategory?.enable_detail_package"
                   class="d-flex align-center justify-space-between flex-wrap ga-2 mt-2 pt-2 border-t"
                 >
-                  <div class="summary-item">
-                    <v-icon size="16" color="#00897B" class="mr-1">mdi-package-variant-closed</v-icon>
-                    <span class="summary-label">{{ $t('total_packaging_consumed') }}:</span>
+                  <div class="d-flex align-center flex-wrap ga-2">
+                    <div class="summary-item">
+                      <v-icon size="16" color="#00897B" class="mr-1">mdi-package-variant-closed</v-icon>
+                      <span class="summary-label">{{ $t('packaging_consumption') }}:</span>
+                    </div>
                   </div>
-                  <div class="d-flex align-center ga-2">
+                  <div class="d-flex align-center flex-wrap ga-2">
                     <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold fnm-currency-num">
                       {{ main.formatDisplayNumber(totalPackagingBoxes) }} {{ $t('boxes') }}
                     </v-chip>
                     <v-chip size="x-small" color="#00897B" variant="flat" class="font-weight-bold text-white fnm-currency-num">
                       {{ main.formatDisplayNumber(totalPackagingConsumed) }} {{ $t('packaging_units_unit') }}
+                    </v-chip>
+                    <v-chip
+                      v-if="hasManualPackages"
+                      size="x-small"
+                      color="#546E7A"
+                      variant="tonal"
+                      class="font-weight-bold fnm-currency-num"
+                    >
+                      <v-icon start size="11">mdi-cash</v-icon>
+                      {{ $t('pkg_estimated_cost') }}: {{ main.formatDisplayNumber(estimatedPackagingCost) }} {{ main.currency }}
                     </v-chip>
                   </div>
                 </div>
@@ -348,6 +360,7 @@
           <div><v-icon size="14" color="#00897B" class="mr-1">mdi-weight-kilogram</v-icon><span class="text-medium-emphasis">{{ $t('total_weight') }}:</span> <strong class="text-prod">{{ summarySnackbar.totalWeight }} Kg</strong></div>
           <div><v-icon size="14" color="success" class="mr-1">mdi-cash</v-icon><span class="text-medium-emphasis">{{ $t('total_price') }}:</span> <strong class="text-success">{{ summarySnackbar.totalPrice }} {{ main.currency }}</strong></div>
           <div v-if="summarySnackbar.totalPackagingConsumedNum > 0"><v-icon size="14" color="#00897B" class="mr-1">mdi-package-variant-closed</v-icon><span class="text-medium-emphasis">{{ $t('total_packaging_consumed') }}:</span> <strong class="text-prod">{{ summarySnackbar.totalPackagingConsumed }} {{ $t('packaging_units_unit') }}</strong></div>
+          <div v-if="summarySnackbar.totalSecPkgCostNum > 0"><v-icon size="14" color="#546E7A" class="mr-1">mdi-cash</v-icon><span class="text-medium-emphasis">{{ $t('packaging_consumption') }}:</span> <strong>{{ summarySnackbar.totalSecPkgCost }} {{ main.currency }}</strong></div>
         </div>
       </div>
       <template #actions>
@@ -394,7 +407,7 @@ import DetailProductionPackages from '../AddProduction/DetailProductionPackages.
 export default {
   name: 'EditProduction',
   components: { Production, DetailProductions, DetailProductionPackages },
-  data() { return { loading: true, submitting: false, showAdditional: true, descriptionDialog: false, categoryColors: ['#00897B', '#26A69A', '#00ACC1', '#43A047', '#7CB342', '#3949AB', '#FB8C00', '#8E24AA'], summarySnackbar: { show: false, totalPackagingConsumed: '', totalPackagingConsumedNum: 0 }, snackbarProgress: 100, snackbarTimer: null }; },
+  data() { return { loading: true, submitting: false, showAdditional: true, descriptionDialog: false, categoryColors: ['#00897B', '#26A69A', '#00ACC1', '#43A047', '#7CB342', '#3949AB', '#FB8C00', '#8E24AA'], summarySnackbar: { show: false, totalPackagingConsumed: '', totalPackagingConsumedNum: 0, totalSecPkgCost: '', totalSecPkgCostNum: 0 }, snackbarProgress: 100, snackbarTimer: null }; },
   computed: {
     prodStore() { return useProduction(); },
     main() { return useMain(); },
@@ -451,11 +464,25 @@ export default {
       }
       return Number(this.prodStore.production?.total_packaging_consumed || 0);
     },
+    hasManualPackages() {
+      return Boolean(
+        this.selectedCategory?.enable_detail_package
+        && Array.isArray(this.prodStore.production?.package_details)
+        && this.prodStore.production.package_details.length > 0
+      );
+    },
+    estimatedPackagingCost() {
+      return Number(this.prodStore.getEstimatedPackagingCost || 0);
+    },
   },
   mounted() { this.fetchAndLoad(); },
+  beforeUnmount() {
+    if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+  },
   methods: {
     async fetchAndLoad() {
       this.loading = true;
+      this.prodStore.set_estimated_packaging_cost?.(0);
       try {
         const res = await axios.get(`/api/productions/${this.$route.params.id}`);
         const prod = res.data.production;
@@ -518,6 +545,16 @@ export default {
                   : (Number(pkg.nbr_box || 0) * (Number(pkg.multiplier ?? 1) || 1));
                 return s + (Number.isFinite(c) ? c : 0);
               }, 0) * 100) / 100,
+          total_secondary_packaging_cost: (prod.detail_production_packages || []).length > 0
+            ? Number(prod.total_secondary_packaging_cost || 0)
+            : 0,
+          secondary_packaging_mode: (prod.detail_production_packages || []).length > 0
+            || prod.secondary_packaging_mode === 'manual'
+            ? 'manual'
+            : 'none',
+          secondary_packaging_breakdown: typeof prod.secondary_packaging_breakdown === 'string'
+            ? (() => { try { return JSON.parse(prod.secondary_packaging_breakdown); } catch (e) { return null; } })()
+            : (prod.secondary_packaging_breakdown || null),
           total_price: prod.total_price,
           total_weight: prod.total_weight,
         };
@@ -539,6 +576,8 @@ export default {
         totalPrice: this.main.formatDisplayNumber(p?.total_price || 0),
         totalPackagingConsumed: this.main.formatDisplayNumber(pkgConsumed),
         totalPackagingConsumedNum: pkgConsumed,
+        totalSecPkgCost: this.main.formatDisplayNumber(this.hasManualPackages ? (this.estimatedPackagingCost || p?.total_secondary_packaging_cost || 0) : 0),
+        totalSecPkgCostNum: Number(this.hasManualPackages ? (this.estimatedPackagingCost || p?.total_secondary_packaging_cost || 0) : 0),
       };
     },
     showSnackbarFromSnapshot(snap) {
@@ -565,9 +604,26 @@ export default {
               notes: pkg.notes || null,
             }))
           : [];
-        const id = p.id; delete p.id;
+        const id = p.id;
+        delete p.id;
+        delete p.secondary_packaging_mode;
+        delete p.secondary_packaging_breakdown;
+        delete p.total_secondary_packaging_cost;
         const res = await axios.put(`/api/productions/${id}`, p);
         const updatedProd = res.data?.production || res.data?.data || null;
+        if (updatedProd) {
+          if (typeof updatedProd.secondary_packaging_breakdown === 'string') {
+            try { updatedProd.secondary_packaging_breakdown = JSON.parse(updatedProd.secondary_packaging_breakdown); } catch (e) { /* keep */ }
+          }
+          this.prodStore.apply_server_secondary_packaging?.(updatedProd);
+          const secCostNum = Number(updatedProd.total_secondary_packaging_cost || updatedProd.secondary_packaging_breakdown?.total_cost || 0);
+          snapshot.totalSecPkgCostNum = secCostNum;
+          snapshot.totalSecPkgCost = this.main.formatDisplayNumber(secCostNum);
+          if (updatedProd.total_packaging_consumed != null) {
+            snapshot.totalPackagingConsumedNum = Number(updatedProd.total_packaging_consumed);
+            snapshot.totalPackagingConsumed = this.main.formatDisplayNumber(snapshot.totalPackagingConsumedNum);
+          }
+        }
         if (updatedProd?.id) {
           mitt.emit('model-changed', {
             model: 'Production',

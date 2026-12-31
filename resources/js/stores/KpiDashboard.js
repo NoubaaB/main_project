@@ -43,6 +43,8 @@ export const KPI_MODEL_PERMISSION_MAP = Object.freeze({
   DetailCharge: ['charges.view'],
   Production: ['production.view'],
   DetailProduction: ['production.view'],
+  DetailProductionPackage: ['production.view', 'warehouses.view'],
+  PackageSecondaryConfig: ['production.view'],
   Shipping: ['shippings.view'],
   DetailShipping: ['shippings.view'],
   Warehouse: ['warehouses.view'],

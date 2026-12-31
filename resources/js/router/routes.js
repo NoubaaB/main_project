@@ -210,6 +210,27 @@ const routes = [
                                     useAuth().hasPermission('production.charge_management') ? next() : next({ name: 'production_list' });
                                 }
                             },
+                            {
+                                path: 'packaging-statistics',
+                                name: 'production_packaging_statistics',
+                                keeplive: true,
+                                meta: { requiresAuth: true, keeplive: true },
+                                component: () => import('@/components/production/ListProduction/index.vue'),
+                                beforeEnter: (to, from, next) => {
+                                    const auth = useAuth();
+                                    if (!auth.hasPermission('production.view')) {
+                                        return next({ name: 'index' });
+                                    }
+                                    if (to.query?.tab !== 'packaging_statistics') {
+                                        return next({
+                                            name: 'production_packaging_statistics',
+                                            query: { ...to.query, tab: 'packaging_statistics' },
+                                            replace: true,
+                                        });
+                                    }
+                                    return next();
+                                }
+                            },
                         ]
                     },
                     {

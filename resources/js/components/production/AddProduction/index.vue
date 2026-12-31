@@ -226,22 +226,33 @@
                 </div>
               </div>
 
-              <!-- Packaging Consumption KPI Strip (when enabled on production category) -->
+              <!-- Packaging Consumption Strip -->
               <div
                 v-if="selectedCategory?.enable_detail_package"
-                class="d-flex align-center justify-space-between flex-wrap ga-2 pa-2 px-3 rounded-lg mb-3"
-                style="background: rgba(0, 137, 123, .08); border: 1px solid rgba(0, 137, 123, .24);"
+                class="ap-pkg-summary-strip d-flex align-center justify-space-between flex-wrap ga-2 pa-2 px-3 rounded-lg mb-3"
               >
-                <div class="d-flex align-center ga-2">
+                <div class="d-flex align-center ga-2 flex-wrap">
                   <v-icon size="16" color="#00897B">mdi-package-variant-closed</v-icon>
-                  <span class="text-caption font-weight-bold text-prod">{{ $t('total_packaging_consumed') }}</span>
+                  <span class="text-caption font-weight-bold text-prod">
+                    {{ $t('packaging_consumption') }}
+                  </span>
                 </div>
-                <div class="d-flex align-center ga-2">
+                <div class="d-flex align-center flex-wrap ga-2">
                   <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold fnm-currency-num">
                     {{ main.formatDisplayNumber(totalPackagingBoxes) }} {{ $t('boxes') }}
                   </v-chip>
                   <v-chip size="x-small" color="#00897B" variant="flat" class="font-weight-bold text-white fnm-currency-num">
                     {{ main.formatDisplayNumber(totalPackagingConsumed) }} {{ $t('packaging_units_unit') }}
+                  </v-chip>
+                  <v-chip
+                    v-if="hasManualPackages"
+                    size="x-small"
+                    color="#546E7A"
+                    variant="tonal"
+                    class="font-weight-bold fnm-currency-num"
+                  >
+                    <v-icon start size="11">mdi-cash</v-icon>
+                    {{ $t('pkg_estimated_cost') }}: {{ main.formatDisplayNumber(estimatedPackagingCost) }} {{ main.currency }}
                   </v-chip>
                 </div>
               </div>
@@ -435,6 +446,11 @@
             <span class="text-medium-emphasis">{{ $t('total_packaging_consumed') }}:</span>
             <strong class="text-prod">{{ summarySnackbar.totalPackagingConsumed }} {{ $t('packaging_units_unit') }}</strong>
           </div>
+          <div v-if="summarySnackbar.totalSecPkgCostNum > 0">
+            <v-icon size="14" color="#546E7A" class="mr-1">mdi-cash</v-icon>
+            <span class="text-medium-emphasis">{{ $t('packaging_consumption') }}:</span>
+            <strong>{{ summarySnackbar.totalSecPkgCost }} {{ main.currency }}</strong>
+          </div>
         </div>
       </div>
       <template #actions>
@@ -477,6 +493,8 @@ export default {
         totalPrice: '',
         totalPackagingConsumed: '',
         totalPackagingConsumedNum: 0,
+        totalSecPkgCost: '',
+        totalSecPkgCostNum: 0,
       },
       snackbarProgress: 100,
       snackbarTimer: null,
@@ -587,6 +605,16 @@ export default {
       }
       return Number(this.prodStore.production?.total_packaging_consumed || 0);
     },
+    hasManualPackages() {
+      return Boolean(
+        this.selectedCategory?.enable_detail_package
+        && Array.isArray(this.prodStore.production?.package_details)
+        && this.prodStore.production.package_details.length > 0
+      );
+    },
+    estimatedPackagingCost() {
+      return Number(this.prodStore.getEstimatedPackagingCost || 0);
+    },
   },
   mounted() {
     const qChargeId = parseInt(this.$route.query.charge_id) || null;
@@ -650,8 +678,12 @@ export default {
         this.prodStore.production.details = [];
         this.prodStore.production.package_details = [];
         this.prodStore.production.total_packaging_consumed = 0;
+        this.prodStore.production.total_secondary_packaging_cost = 0;
+        this.prodStore.production.secondary_packaging_mode = 'none';
+        this.prodStore.production.secondary_packaging_breakdown = null;
         this.prodStore.production.total_price = 0;
         this.prodStore.production.total_weight = 0;
+        this.prodStore.set_estimated_packaging_cost?.(0);
       }
       this.showAdditional = false;
     },
@@ -678,8 +710,24 @@ export default {
             }))
           : [];
         delete p.id;
+        delete p.secondary_packaging_mode;
+        delete p.secondary_packaging_breakdown;
+        delete p.total_secondary_packaging_cost;
         const res = await axios.post('/api/productions', p);
         const createdProd = res.data?.production || res.data?.data || null;
+        if (createdProd) {
+          if (typeof createdProd.secondary_packaging_breakdown === 'string') {
+            try { createdProd.secondary_packaging_breakdown = JSON.parse(createdProd.secondary_packaging_breakdown); } catch (e) { /* keep */ }
+          }
+          this.prodStore.apply_server_secondary_packaging?.(createdProd);
+          const secCostNum = Number(createdProd.total_secondary_packaging_cost || createdProd.secondary_packaging_breakdown?.total_cost || 0);
+          snapshot.totalSecPkgCostNum = secCostNum;
+          snapshot.totalSecPkgCost = this.main.formatDisplayNumber(secCostNum);
+          if (createdProd.total_packaging_consumed != null) {
+            snapshot.totalPackagingConsumedNum = Number(createdProd.total_packaging_consumed);
+            snapshot.totalPackagingConsumed = this.main.formatDisplayNumber(snapshot.totalPackagingConsumedNum);
+          }
+        }
         if (createdProd?.id) {
           mitt.emit('model-changed', {
             model: 'Production',
@@ -717,6 +765,8 @@ export default {
         totalPrice: this.main.formatDisplayNumber(p?.total_price || 0),
         totalPackagingConsumed: this.main.formatDisplayNumber(pkgConsumed),
         totalPackagingConsumedNum: pkgConsumed,
+        totalSecPkgCost: this.main.formatDisplayNumber(this.estimatedPackagingCost || p?.total_secondary_packaging_cost || 0),
+        totalSecPkgCostNum: Number(this.estimatedPackagingCost || p?.total_secondary_packaging_cost || 0),
       };
     },
     showSummarySnackbar(type) {
@@ -807,6 +857,15 @@ export default {
   height: 8px;
   border-radius: 50%;
   display: inline-block;
+}
+.ap-pkg-summary-strip {
+  background: rgba(0, 137, 123, 0.08);
+  border: 1px solid rgba(0, 137, 123, 0.26);
+}
+:deep(.v-theme--dark) .ap-pkg-summary-strip,
+.v-theme--dark .ap-pkg-summary-strip {
+  background: rgba(0, 137, 123, 0.16);
+  border-color: rgba(38, 166, 154, 0.38);
 }
 </style>
 

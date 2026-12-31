@@ -831,6 +831,8 @@ const HUB_SYNC_MODELS = new Set([
   'DetailCharge',
   'Production',
   'DetailProduction',
+  'DetailProductionPackage',
+  'PackageSecondaryConfig',
   'Shipping',
   'DetailShipping',
   'Client',

@@ -97,7 +97,7 @@
 
         <v-divider class="my-3 border-dashed" />
 
-        <!-- 4. Secondary Packaging Section Skeleton -->
+        <!-- 4. Packaging Consumption Section Skeleton -->
         <div class="stat-section-block">
           <div class="d-flex align-center justify-space-between mb-2">
             <div class="d-flex align-center ga-1">
@@ -325,35 +325,42 @@
 
         <v-divider class="my-3 border-dashed" />
 
-        <!-- 4. SECONDARY PACKAGING CONFIGURATION (Exact like production/list) -->
+        <!-- 4. PACKAGING CONSUMPTION -->
         <div class="stat-section-block mb-3">
-          <div class="stat-block-title d-flex align-center justify-space-between mb-2">
+          <div class="stat-block-title d-flex align-center justify-space-between flex-wrap ga-1 mb-2">
             <div class="d-flex align-center ga-1">
-              <v-icon size="14" color="#546E7A">mdi-layers-outline</v-icon>
-              <span class="text-caption font-weight-bold text-slate-700">{{ $t('secondary_packaging_config') }}</span>
+              <v-icon size="14" color="#546E7A">mdi-package-variant-closed</v-icon>
+              <span class="text-caption font-weight-bold text-slate-700">{{ $t('packaging_consumption') }}</span>
             </div>
             <v-chip size="x-small" color="#546E7A" variant="elevated" class="font-weight-bold text-white">
-              {{ main.formatDisplayNumber(packagingStats.total_cost) }} {{ main.currency }}
+              {{ main.formatDisplayNumber(packagingTotalCost) }} {{ main.currency }}
             </v-chip>
           </div>
 
-          <div class="d-flex flex-column ga-1 pa-2 rounded-xl border bg-slate-50">
+          <div
+            v-if="!packagingItems.length"
+            class="pkg-empty-state d-flex align-center justify-center ga-2 pa-3 rounded-xl border bg-slate-50 text-caption text-medium-emphasis text-center"
+          >
+            <v-icon size="15" color="#546E7A" style="opacity: 0.75;">mdi-package-variant-closed</v-icon>
+            <span>{{ $t('pkg_no_packaging_consumed') }}</span>
+          </div>
+
+          <div v-else class="d-flex flex-column ga-1 pa-2 rounded-xl border bg-slate-50">
             <div
-              v-for="comp in packagingStats.items"
-              :key="comp.key"
-              class="d-flex align-center justify-space-between px-2 py-1 rounded"
-              :style="{ background: comp.qte > 0 ? 'rgba(84, 110, 122, 0.08)' : 'transparent', opacity: comp.qte > 0 ? 1 : 0.6 }"
+              v-for="(comp, idx) in packagingItems"
+              :key="comp.key || comp.package_type_id || idx"
+              class="pkg-consumption-row d-flex align-center justify-space-between px-2 py-1 rounded"
             >
-              <span class="text-caption font-weight-medium">
-                {{ $t(comp.key) || comp.label }}
-                <span v-if="comp.unit" class="text-grey text-caption font-weight-bold" style="opacity: 0.8">({{ comp.unit }})</span>
+              <span class="text-caption font-weight-medium text-truncate mr-2">
+                {{ comp.key && $te(comp.key) ? $t(comp.key) : (comp.label || comp.name || comp.key) }}
+                <span v-if="comp.unit" class="text-medium-emphasis text-caption font-weight-bold" style="opacity: 0.8">({{ comp.unit }})</span>
               </span>
-              <div class="d-flex align-center ga-2 text-caption">
-                <span v-if="comp.qte > 0" class="text-medium-emphasis">
+              <div class="d-flex align-center ga-2 text-caption flex-shrink-0">
+                <span v-if="Number(comp.qte) > 0" class="text-medium-emphasis">
                   <b class="fnm-num">{{ main.formatDisplayNumber(comp.qte) }}</b> {{ comp.unit || '' }}
                 </span>
-                <span v-else class="text-grey">-</span>
-                <b class="text-blue-grey-darken-3 fnm-num">{{ main.formatDisplayNumber(comp.total_cost) }} {{ main.currency }}</b>
+                <span v-else class="text-medium-emphasis">-</span>
+                <b class="secpkg-cost-val fnm-num">{{ main.formatDisplayNumber(comp.total_cost) }} {{ main.currency }}</b>
               </div>
             </div>
           </div>
@@ -440,6 +447,15 @@ export default {
     invoicingStats() { return this.statistics?.invoicing || {}; },
     categoryStats() { return this.statistics?.category_stats || []; },
     packagingStats() { return this.statistics?.secondary_packaging || { total_cost: 0, items: [] }; },
+    packagingTotalCost() {
+      const p = this.packagingStats;
+      return Number(p.total_cost ?? p.grand_total ?? 0);
+    },
+    packagingItems() {
+      const p = this.packagingStats;
+      const raw = Array.isArray(p.items) ? p.items : (Array.isArray(p.components) ? p.components : []);
+      return raw.filter((comp) => Number(comp?.qte || 0) > 0 || Number(comp?.total_cost || 0) > 0);
+    },
     yieldStats() { return this.statistics?.yields || []; },
   },
 };
@@ -549,5 +565,23 @@ export default {
 :deep(.v-theme--dark) .text-emerald-800,
 .v-theme--dark .text-emerald-800 {
   color: #6EE7B7 !important;
+}
+
+.pkg-consumption-row {
+  background: rgba(84, 110, 122, 0.08);
+}
+
+:deep(.v-theme--dark) .pkg-consumption-row,
+.v-theme--dark .pkg-consumption-row {
+  background: rgba(144, 164, 174, 0.14);
+}
+
+.secpkg-cost-val {
+  color: #37474F;
+}
+
+:deep(.v-theme--dark) .secpkg-cost-val,
+.v-theme--dark .secpkg-cost-val {
+  color: #CFD8DC !important;
 }
 </style>

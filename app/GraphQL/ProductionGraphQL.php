@@ -4,6 +4,7 @@ namespace App\GraphQL;
 
 use App\Http\Controllers\ProductionController;
 use App\Models\Production;
+use App\Services\SecondaryPackagingService;
 use App\Support\DetailTotalsSummaryHelper;
 use App\Support\FishProcessTypeFilterHelper;
 use GraphQL\Error\UserError;
@@ -78,6 +79,8 @@ type Production {
     total_price: Float
     total_secondary_packaging_cost: Float
     total_packaging_consumed: Float
+    secondary_packaging_mode: String
+    secondary_packaging_breakdown: String
     fresh_reception_weight: Float
     frozen_production_weight: Float
     guano_production_weight: Float
@@ -109,6 +112,8 @@ type DetailProductionPackage {
     nbr_box: Float
     multiplier: Float
     consumed_quantity: Float
+    unit_price: Float
+    total_cost: Float
     warehouse_id: Int
     warehouse: Warehouse
     notes: String
@@ -136,6 +141,7 @@ type DetailProduction {
     unit_price: Float
     total_price: Float
     secondary_packaging_cost: Float
+    secondary_packaging_details: String
     temperature: Float
     is_rejected: Boolean
 }
@@ -146,6 +152,10 @@ type DetailProductionCategory {
     name_fr: String
     name_en: String
     name_es: String
+    article_type: String
+    allow_secondary_packaging: Boolean
+    allow_package_type: Boolean
+    allow_nbr_box: Boolean
     allowed_stock_regimes: [String]
 }
 
@@ -172,7 +182,9 @@ GQL;
                 $controller = app(ProductionController::class);
                 $resp = $controller->index(FishProcessTypeFilterHelper::graphqlListRequest($args));
                 $data = $resp->getData(true);
-                return $data['productions'] ?? [];
+                $rows = $data['productions'] ?? [];
+
+                return self::hydrateAndFormatProductionsForGraphQL($rows);
             },
             'productionsDetailSummary' => function ($root, array $args, $context) {
                 $user = $context['user'] ?? auth()->user();
@@ -197,7 +209,7 @@ GQL;
                     'fishery',
                     'ship',
                     'origin',
-                    'charge',
+                    'charge.supplier',
                     'supplierInvoice',
                     'clientInvoice',
                     'detailProductions.detailProductionCategory',
@@ -210,7 +222,14 @@ GQL;
                     'qualityControls',
                 ])->find($args['id'] ?? null);
 
-                return $prod ? $prod->toArray() : null;
+                if (!$prod) {
+                    return null;
+                }
+
+                SecondaryPackagingService::attachBreakdownToProductions([$prod]);
+                $row = $prod->toArray();
+
+                return self::encodeProductionJsonFields($row);
             },
             'productionAnalytics' => function ($root, array $args, $context) {
                 $controller = app(ProductionController::class);
@@ -218,6 +237,121 @@ GQL;
                 return $resp->getData(true);
             },
         ];
+    }
+
+    /**
+     * Ensure every production row has authoritative secondary_packaging_mode,
+     * JSON-encoded secondary_packaging_breakdown, and JSON-encoded detail
+     * secondary_packaging_details without N+1 queries.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private static function hydrateAndFormatProductionsForGraphQL(array $rows): array
+    {
+        if (empty($rows)) {
+            return [];
+        }
+
+        $missingIds = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || empty($row['id'])) {
+                continue;
+            }
+            $needsPkgPricing = false;
+            if (!empty($row['detail_production_packages']) && is_array($row['detail_production_packages'])) {
+                foreach ($row['detail_production_packages'] as $pkg) {
+                    if (is_array($pkg) && (!array_key_exists('unit_price', $pkg) || !array_key_exists('total_cost', $pkg))) {
+                        $needsPkgPricing = true;
+                        break;
+                    }
+                }
+            }
+            if ($needsPkgPricing || !array_key_exists('secondary_packaging_mode', $row) || !array_key_exists('secondary_packaging_breakdown', $row)) {
+                $missingIds[] = (int) $row['id'];
+            }
+        }
+
+        $modelsById = collect();
+
+        if (!empty($missingIds)) {
+            $modelsById = Production::with([
+                'productionCategory',
+                'detailProductions.detailProductionCategory',
+                'detailProductionPackages.packageType',
+                'detailProductionPackages.warehouse',
+            ])->whereIn('id', array_values(array_unique($missingIds)))->get()->keyBy('id');
+
+            SecondaryPackagingService::attachBreakdownToProductions($modelsById->values());
+        }
+
+        $formatted = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                $formatted[] = $row;
+                continue;
+            }
+
+            $prodId = (int) ($row['id'] ?? 0);
+            if ($prodId > 0 && $modelsById->has($prodId)) {
+                /** @var Production $model */
+                $model = $modelsById->get($prodId);
+                if (!array_key_exists('secondary_packaging_mode', $row) || $row['secondary_packaging_mode'] === null) {
+                    $row['secondary_packaging_mode'] = $model->secondary_packaging_mode;
+                }
+                if (!array_key_exists('secondary_packaging_breakdown', $row) || $row['secondary_packaging_breakdown'] === null) {
+                    $row['secondary_packaging_breakdown'] = $model->secondary_packaging_breakdown;
+                }
+                if (!empty($row['detail_production_packages']) && is_array($row['detail_production_packages'])) {
+                    $hydratedById = $model->detailProductionPackages->keyBy('id');
+                    foreach ($row['detail_production_packages'] as $pIdx => $pkgRow) {
+                        $pkgId = (int) ($pkgRow['id'] ?? 0);
+                        if ($pkgId > 0 && $hydratedById->has($pkgId)) {
+                            $pkgModel = $hydratedById->get($pkgId);
+                            $row['detail_production_packages'][$pIdx]['unit_price'] = $pkgModel->unit_price;
+                            $row['detail_production_packages'][$pIdx]['total_cost'] = $pkgModel->total_cost;
+                        }
+                    }
+                }
+            }
+
+            $formatted[] = self::encodeProductionJsonFields($row);
+        }
+
+        return $formatted;
+    }
+
+    /**
+     * Encode array JSON fields into strings for GraphQL String scalar serialization.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    private static function encodeProductionJsonFields(array $row): array
+    {
+        if (array_key_exists('secondary_packaging_breakdown', $row)) {
+            $bd = $row['secondary_packaging_breakdown'];
+            if (is_array($bd)) {
+                $row['secondary_packaging_breakdown'] = json_encode($bd, JSON_UNESCAPED_UNICODE);
+            } elseif ($bd !== null && !is_string($bd)) {
+                $row['secondary_packaging_breakdown'] = json_encode($bd, JSON_UNESCAPED_UNICODE);
+            }
+        }
+
+        if (!empty($row['detail_productions']) && is_array($row['detail_productions'])) {
+            foreach ($row['detail_productions'] as $idx => $dp) {
+                if (is_array($dp) && array_key_exists('secondary_packaging_details', $dp)) {
+                    $v = $dp['secondary_packaging_details'];
+                    if (is_array($v)) {
+                        $row['detail_productions'][$idx]['secondary_packaging_details'] = json_encode($v, JSON_UNESCAPED_UNICODE);
+                    } elseif ($v !== null && !is_string($v)) {
+                        $row['detail_productions'][$idx]['secondary_packaging_details'] = json_encode($v, JSON_UNESCAPED_UNICODE);
+                    }
+                }
+            }
+        }
+
+        return $row;
     }
 }
 

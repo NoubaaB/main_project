@@ -13,9 +13,7 @@ use App\Models\FishType;
 use App\Models\GuanoType;
 use App\Models\Notification;
 use App\Models\Origin;
-use App\Models\PackageSecondaryConfig;
 use App\Models\PackageType;
-use App\Models\PackageTypeComponent;
 use App\Models\Ship;
 use App\Models\Shipping;
 use App\Models\ShippingCategory;
@@ -819,7 +817,7 @@ class ShippingsDomainService
 
     /**
      * Create a new draft Shipping (`allow_invoice = false, invoice_id = null`), its DetailShipping rows,
-     * `shipping_truck` pivot, and primary + secondary packaging FIFO warehouse operations atomically.
+     * `shipping_truck` pivot, and explicit warehouse operations atomically.
      *
      * @param array<string, mixed> $payload
      * @param array<string, mixed> $options
@@ -952,7 +950,7 @@ class ShippingsDomainService
     }
 
     /**
-     * Update an un-invoiced draft Shipping, reversing old primary + secondary packaging warehouse ops
+     * Update an un-invoiced draft Shipping, reversing old warehouse ops
      * and re-applying new lines atomically. Keeps `allow_invoice = false`.
      *
      * @param array<string, mixed> $payload
@@ -1252,8 +1250,8 @@ class ShippingsDomainService
     }
 
     /**
-     * Cancel (soft-delete) an un-invoiced Shipping, reversing BOTH primary
-     * and secondary packaging warehouse operations atomically. NEVER uses forceDelete().
+     * Cancel (soft-delete) an un-invoiced Shipping, reversing its
+     * warehouse operations atomically. NEVER uses forceDelete().
      *
      * @param array<string, mixed> $options
      * @return array<string, mixed>
@@ -1805,124 +1803,31 @@ class ShippingsDomainService
                 }
             }
         }
-
-        // Secondary Packaging / Linked Package Component Stock-out from Emballage Warehouse
-        $targetWarehouseId = null;
-        if ($ds->warehouse_id && $ds->warehouse && $ds->warehouse->allow_production_effect && !$ds->warehouse->isSparePartsStock()) {
-            $targetWarehouseId = $ds->warehouse_id;
-        } else {
-            $effWarehouse = Warehouse::merchandise()->where('allow_production_effect', true)->first();
-            if ($effWarehouse) {
-                $targetWarehouseId = $effWarehouse->id;
-            }
-        }
-
-        if ($targetWarehouseId) {
-            $packageTypeId = $ds->package_type_id;
-            $nbrBox = (float) ($ds->nbr_box ?? 0);
-            if ($packageTypeId && $nbrBox > 0) {
-                $packagesToDeduct = [];
-
-                // a) Linked Package Components (e.g. Carton linked to Package 24)
-                $parentLinks = PackageTypeComponent::where('target_package_type_id', $packageTypeId)->get();
-
-                if ($parentLinks->count() > 0) {
-                    foreach ($parentLinks as $link) {
-                        $packagesToDeduct[] = [
-                            'package_type_id' => $link->package_type_id,
-                            'count' => $nbrBox * (float) ($link->multiplier ?? 1.0),
-                        ];
-                    }
-                } else {
-                    $packagesToDeduct[] = [
-                        'package_type_id' => $packageTypeId,
-                        'count' => $nbrBox,
-                    ];
-                }
-
-                // b) Secondary Packaging Config Components (e.g. caisses, cellophane, plastique, etc.)
-                $secConfig = PackageSecondaryConfig::getConfigForPackageAndDate($packageTypeId, $shipping->date);
-                if ($secConfig) {
-                    foreach ($secConfig->resolved_components as $comp) {
-                        $cQte = (float) ($comp['qte'] ?? 0);
-                        if ($cQte > 0 && !empty($comp['name'])) {
-                            $cName = trim($comp['name']);
-                            $matchedPkg = PackageType::where('name_fr', 'LIKE', $cName)
-                                ->orWhere('name_en', 'LIKE', $cName)
-                                ->orWhere('name_es', 'LIKE', $cName)
-                                ->first();
-                            if ($matchedPkg && $matchedPkg->id !== $packageTypeId) {
-                                $packagesToDeduct[] = [
-                                    'package_type_id' => $matchedPkg->id,
-                                    'count' => $nbrBox * $cQte,
-                                ];
-                            }
-                        }
-                    }
-                }
-
-                foreach ($packagesToDeduct as $pkgItem) {
-                    $pTypeId = $pkgItem['package_type_id'];
-                    $remainingToDeduct = $pkgItem['count'];
-
-                    $packageBalances = WarehouseBalance::where('warehouse_id', $targetWarehouseId)
-                        ->whereHas('warehouse', fn ($w) => $w->merchandise())
-                        ->where(function ($q) use ($pTypeId) {
-                            $q->where(function ($q2) use ($pTypeId) {
-                                $q2->whereIn('stockable_type', ['PackageType', 'App\\Models\\PackageType'])
-                                    ->where('stockable_id', $pTypeId);
-                            })->orWhere('package_type_id', $pTypeId);
-                        })
-                        ->where('warehouse_operation', 'stock_in')
-                        ->where('is_finished', false)
-                        ->orderBy('date', 'asc')
-                        ->orderBy('id', 'asc')
-                        ->get();
-
-                    foreach ($packageBalances as $packageBalance) {
-                        if ($remainingToDeduct <= 0) {
-                            break;
-                        }
-                        $alreadyOut = (float) $packageBalance->operations()->sum('package_count');
-                        $avail = max(0, (float) ($packageBalance->package_count ?? 0) - $alreadyOut);
-                        if ($avail <= 0) {
-                            continue;
-                        }
-
-                        $deductCount = min($remainingToDeduct, $avail);
-                        WarehouseBalanceOperation::create([
-                            'warehouse_balance_id' => $packageBalance->id,
-                            'date' => $shipping->date,
-                            'weight' => 0,
-                            'unit_price' => $packageBalance->unit_price ?? 0,
-                            'total_price' => round(($packageBalance->unit_price ?? 0) * $deductCount, 2),
-                            'package_count' => $deductCount,
-                            'source_type' => 'DetailShipping',
-                            'source_id' => $ds->id,
-                            'client_name' => $clientName ?: null,
-                        ]);
-                        $packageBalance->recalculateRemaining();
-                        $remainingToDeduct -= $deductCount;
-                    }
-                }
-            }
-        }
     }
 
     /**
-     * Reverse both primary and secondary packaging warehouse operations for a Shipping.
+     * Reverse warehouse operations for a Shipping.
      * Exact parity with ShippingController::reverseWarehouseOperations().
      */
     private function reverseWarehouseOperations(Shipping $shipping): void
     {
+        $ledger = app(\App\Services\Stock\StockLotLedgerService::class);
         $details = $shipping->detailShippings()->whereNull('deleted_at')->get();
         foreach ($details as $ds) {
+            $ledger->reverseBySource(
+                'DetailShipping',
+                (int) $ds->id,
+                "Shipping #{$shipping->id} reversed"
+            );
+
             WarehouseBalance::where('source_type', 'DetailShipping')
                 ->where('source_id', $ds->id)
+                ->whereNull('deleted_at')
                 ->delete();
 
             $ops = WarehouseBalanceOperation::where('source_type', 'DetailShipping')
                 ->where('source_id', $ds->id)
+                ->whereNull('deleted_at')
                 ->get();
             foreach ($ops as $op) {
                 $balance = $op->warehouseBalance;

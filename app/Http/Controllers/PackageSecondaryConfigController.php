@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\PackageSecondaryConfig;
+use App\Services\SecondaryPackagingService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 
@@ -45,6 +46,7 @@ class PackageSecondaryConfigController extends Controller
             'components.*.qte' => 'nullable|numeric|min:0',
             'components.*.price' => 'nullable|numeric|min:0',
             'components.*.is_custom' => 'nullable|boolean',
+            'components.*.package_type_id' => 'nullable|integer|exists:package_types,id',
         ]);
 
         $item = new PackageSecondaryConfig($data);
@@ -61,10 +63,10 @@ class PackageSecondaryConfigController extends Controller
         $item->save();
         $item->load('packageType');
 
-        $recalcResult = app(\App\Services\SecondaryPackagingService::class)->recalculateForPackageType(
+        $recalcResult = SecondaryPackagingService::recalculateForPackageType(
             (int) $item->package_type_id,
-            $item->date_start,
-            $item->date_end
+            $this->normalizeDateParam($item->date_start),
+            $this->normalizeDateParam($item->date_end)
         );
 
         $this->broadcastChange('PackageSecondaryConfig', 'created', $item->id, $item->toArray());
@@ -100,7 +102,15 @@ class PackageSecondaryConfigController extends Controller
             'components.*.qte' => 'nullable|numeric|min:0',
             'components.*.price' => 'nullable|numeric|min:0',
             'components.*.is_custom' => 'nullable|boolean',
+            'components.*.package_type_id' => 'nullable|integer|exists:package_types,id',
         ]);
+
+        $oldData = $item->toArray();
+        $oldScope = [
+            'package_type_id' => (int) $item->package_type_id,
+            'date_start' => $this->normalizeDateParam($item->date_start),
+            'date_end' => $this->normalizeDateParam($item->date_end),
+        ];
 
         $item->fill($data);
         if (isset($data['components']) && is_array($data['components'])) {
@@ -116,13 +126,15 @@ class PackageSecondaryConfigController extends Controller
         $item->save();
         $item->load('packageType');
 
-        $recalcResult = app(\App\Services\SecondaryPackagingService::class)->recalculateForPackageType(
-            (int) $item->package_type_id,
-            $item->date_start,
-            $item->date_end
-        );
+        $newScope = [
+            'package_type_id' => (int) $item->package_type_id,
+            'date_start' => $this->normalizeDateParam($item->date_start),
+            'date_end' => $this->normalizeDateParam($item->date_end),
+        ];
 
-        $this->broadcastChange('PackageSecondaryConfig', 'updated', $item->id, $item->toArray());
+        $recalcResult = SecondaryPackagingService::recalculateForPackageTypesAndRanges([$oldScope, $newScope]);
+
+        $this->broadcastChange('PackageSecondaryConfig', 'updated', $item->id, $item->toArray(), $oldData);
         return response()->json([
             'package_secondary_config' => $item,
             'recalculation' => $recalcResult,
@@ -133,10 +145,14 @@ class PackageSecondaryConfigController extends Controller
     {
         $item = PackageSecondaryConfig::findOrFail($id);
         $packageTypeId = (int) $item->package_type_id;
+        $dateStart = $this->normalizeDateParam($item->date_start);
+        $dateEnd = $this->normalizeDateParam($item->date_end);
         $item->delete();
 
-        $recalcResult = app(\App\Services\SecondaryPackagingService::class)->recalculateForPackageType(
-            $packageTypeId
+        $recalcResult = SecondaryPackagingService::recalculateForPackageType(
+            $packageTypeId,
+            $dateStart,
+            $dateEnd
         );
 
         $this->broadcastChange('PackageSecondaryConfig', 'deleted', (int) $id);
@@ -144,6 +160,18 @@ class PackageSecondaryConfigController extends Controller
             'message' => 'Deleted',
             'recalculation' => $recalcResult,
         ]);
+    }
+
+    private function normalizeDateParam(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if ($value instanceof \DateTimeInterface) {
+            return $value->format('Y-m-d');
+        }
+        $str = trim((string) $value);
+        return $str !== '' ? substr($str, 0, 10) : null;
     }
 
     public function getActiveConfig(Request $request)

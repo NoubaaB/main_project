@@ -11,6 +11,7 @@ use App\Models\DetailCharge;
 use App\Models\DetailChargeCategory;
 use App\Models\DetailProduction;
 use App\Models\DetailProductionCategory;
+use App\Models\DetailProductionPackage;
 use App\Models\DetailShipping;
 use App\Models\DetailShippingCategory;
 use App\Models\FiscalYearClosing;
@@ -776,6 +777,31 @@ test('production supports record_updates note exception, detail_ids, detail_upda
         'name_in_invoice' => 'FARINE BULK',
     ]);
 
+    $this->prodCategory->update(['enable_detail_package' => true]);
+
+    $pkgWarehouse = Warehouse::create([
+        'name' => 'Magasin Emballage Bulk',
+        'warehouse_type' => 'PackageType',
+        'stock_type' => 'company',
+        'is_carton_source' => true,
+        'allow_production_effect' => true,
+    ]);
+
+    WarehouseBalance::create([
+        'warehouse_id' => $pkgWarehouse->id,
+        'stockable_type' => 'PackageType',
+        'stockable_id' => $this->packageType->id,
+        'warehouse_operation' => 'stock_in',
+        'date' => '2026-11-01',
+        'total_weight' => 0,
+        'remaining_weight' => 0,
+        'package_count' => 200,
+        'package_type_id' => $this->packageType->id,
+        'unit_price' => 5.0,
+        'total_price' => 1000.0,
+        'is_finished' => false,
+    ]);
+
     $detailProdCatSec = DetailProductionCategory::create([
         'name' => 'Congelé Export',
         'production_category_id' => $this->prodCategory->id,
@@ -788,8 +814,8 @@ test('production supports record_updates note exception, detail_ids, detail_upda
         'date_start' => '2026-01-01',
         'date_end' => '2026-12-31',
         'caisses_qte' => 1,
-        'caisses_price' => 5,
-        'unit_cost' => 5,
+        'caisses_price' => 9,
+        'unit_cost' => 9,
     ]);
 
     // Linked reception charge with 500kg fresh fish for equilibrium test
@@ -843,6 +869,14 @@ test('production supports record_updates note exception, detail_ids, detail_upda
         'total_price' => 1500,
         'warehouse_id' => $this->warehouseA->id,
         'warehouse_operation' => 'stock_in',
+    ]);
+    DetailProductionPackage::create([
+        'production_id' => $p1->id,
+        'package_type_id' => $this->packageType->id,
+        'nbr_box' => 20,
+        'multiplier' => 1,
+        'consumed_quantity' => 20,
+        'warehouse_id' => $pkgWarehouse->id,
     ]);
 
     $supInv = SupplierInvoice::create([
@@ -917,14 +951,16 @@ test('production supports record_updates note exception, detail_ids, detail_upda
     $dp1->refresh();
     $dp2->refresh();
 
-    expect((float) $dp1->secondary_packaging_cost)->toBe(100.0); // 20 boxes * 5
+    expect((float) $dp1->secondary_packaging_cost)->toBe(0.0); // per-detail auto cost always 0
+    expect($dp1->secondary_packaging_details)->toBeNull();
     expect($dp2->stockable_type)->toBe('GuanoType');
     expect((int) $dp2->stockable_id)->toBe($guano->id);
     expect((float) $dp2->total_price)->toBe(1200.0);
 
     expect((float) $p1->total_weight)->toBe(550.0);
     expect((float) $p1->total_price)->toBe(6000.0); // 400*12 + 150*8
-    expect((float) $p1->total_secondary_packaging_cost)->toBe(100.0);
+    expect((float) $p1->total_secondary_packaging_cost)->toBe(100.0); // 20 manual package units * 5.0 MAD (WarehouseBalance, ignoring PackageSecondaryConfig 9.0)
+    expect($p1->secondary_packaging_mode)->toBe('manual');
     expect((float) $p1->fresh_reception_weight)->toBe(500.0);
     expect((float) $p1->frozen_production_weight)->toBe(400.0);
     expect((float) $p1->guano_production_weight)->toBe(150.0);

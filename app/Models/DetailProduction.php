@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\SecondaryPackagingService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Model;
@@ -61,5 +62,10 @@ class DetailProduction extends Model
     public function truck()
     {
         return $this->belongsTo(Truck::class);
+    }
+
+    public function isEligibleForAutoSecondaryPackaging(): bool
+    {
+        return SecondaryPackagingService::isDetailEligibleForAutoSecondaryPackaging($this);
     }
 }

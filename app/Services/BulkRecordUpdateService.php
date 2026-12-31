@@ -16,6 +16,7 @@ use App\Models\Origin;
 use App\Models\PackageSecondaryConfig;
 use App\Models\PackageType;
 use App\Models\Production;
+use App\Models\ProductionCategory;
 use App\Models\Shipping;
 use App\Models\Supplier;
 use App\Models\Warehouse;
@@ -23,6 +24,7 @@ use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Observers\ModelChangeObserver;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\Stock\StockLotLedgerService;
 use App\Support\DetailStockRegimeValidator;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Database\Eloquent\Model;
@@ -272,17 +274,28 @@ class BulkRecordUpdateService
             'applied_detail_keys' => [],
         ];
 
-        $needsSecMeta = $module === 'Production' && ($detailOps !== null || $this->batchTouchesField($updatable, $effectiveFieldsById, 'date'));
+        $touchesProdCategory = $module === 'Production'
+            && $this->batchTouchesField($updatable, $effectiveFieldsById, 'production_category_id');
+        $needsSecMeta = $module === 'Production' && (
+            $detailOps !== null
+            || $this->batchTouchesField($updatable, $effectiveFieldsById, 'date')
+            || $touchesProdCategory
+        );
+        $secConfigs = $needsSecMeta
+            ? PackageSecondaryConfig::orderBy('date_start', 'desc')->orderBy('id', 'desc')->get()
+            : null;
         $context = [
             'name_lookup' => $this->preloadNameLookup($effectiveFieldsById),
             'tax_service' => app(MoroccanTaxService::class),
             'sec_service' => $module === 'Production' ? app(SecondaryPackagingService::class) : null,
             'sec_categories' => $needsSecMeta ? DetailProductionCategory::all()->keyBy('id') : null,
-            'sec_configs' => $needsSecMeta ? PackageSecondaryConfig::orderBy('date_start', 'desc')->orderBy('id', 'desc')->get() : null,
+            'sec_configs' => $secConfigs,
+            'sec_configs_by_pkg' => $secConfigs ? $secConfigs->groupBy('package_type_id') : null,
+            'prod_categories' => $touchesProdCategory ? ProductionCategory::all()->keyBy('id') : null,
         ];
 
         ModelChangeObserver::withoutBroadcast(
-            [$module, $cfg['detail_model'], 'WarehouseBalance', 'WarehouseBalanceOperation'],
+            [$module, $cfg['detail_model'], 'DetailProductionPackage', 'WarehouseBalance', 'WarehouseBalanceOperation'],
             function () use ($module, $cfg, $updatable, $effectiveFieldsById, $detailOps, $hooks, $context, &$state) {
                 DB::transaction(function () use ($module, $cfg, $updatable, $effectiveFieldsById, $detailOps, $hooks, $context, &$state) {
                     foreach ($updatable as $record) {
@@ -534,6 +547,19 @@ class BulkRecordUpdateService
             $this->applyParentFields($module, $record, $recFields, $context['tax_service'], !$willModifyDetails, $directionChanged);
         }
 
+        $packagesCleaned = false;
+        if ($module === 'Production' && array_key_exists('production_category_id', $recFields)) {
+            $newProdCatId = (int) $recFields['production_category_id'];
+            $newProdCat = $context['prod_categories']?->get($newProdCatId) ?? ProductionCategory::find($newProdCatId);
+            if ($newProdCat && !(bool) $newProdCat->enable_detail_package) {
+                /** @var Production $record */
+                $packagesCleaned = $this->cleanupDisabledDetailPackages($record);
+                if ($packagesCleaned) {
+                    $state['warehouse_touched'] = true;
+                }
+            }
+        }
+
         if ($willModifyDetails) {
             $recordDateStr = $record->date instanceof \DateTimeInterface
                 ? $record->date->format('Y-m-d')
@@ -577,12 +603,15 @@ class BulkRecordUpdateService
                 $state['detail_added_count']++;
             }
 
-            if ($module === 'Production' && array_key_exists('date', $recFields) && $context['sec_service']) {
-                $record->load($detailRelation);
-                $context['sec_service']->recalculateProduction($record, $context['sec_categories'], $context['sec_configs']);
-            }
-
-            $this->recomputeParentTotals($module, $record, $detailRelation, $recFields, $context['tax_service'], $directionChanged);
+            $this->recomputeParentTotals(
+                $module,
+                $record,
+                $detailRelation,
+                $recFields,
+                $context['tax_service'],
+                $directionChanged,
+                $context['sec_configs_by_pkg']
+            );
             $this->reloadRecordForWarehouse($module, $record, $detailRelation);
 
             if ($module === 'Production' && isset($hooks['computeEquilibrium'])) {
@@ -604,8 +633,10 @@ class BulkRecordUpdateService
                     $this->reloadRecordForWarehouse($module, $record, $detailRelation);
                     ($hooks['computeEquilibrium'])($record);
                 }
-                if (array_key_exists('date', $recFields) && $context['sec_service'] && $record->{$detailRelation}->isNotEmpty()) {
-                    $context['sec_service']->recalculateProduction($record, $context['sec_categories'], $context['sec_configs']);
+                if ((array_key_exists('date', $recFields) || $packagesCleaned) && $context['sec_service']) {
+                    /** @var Production $record */
+                    $record->load(['productionCategory', 'detailProductions.detailProductionCategory', 'detailProductionPackages.packageType']);
+                    SecondaryPackagingService::recalculateProduction($record, $context['sec_configs_by_pkg']);
                 }
             }
 
@@ -648,6 +679,13 @@ class BulkRecordUpdateService
 
         foreach ($actuallyUpdated as $rec) {
             $rec->load(($hooks['broadcastRelations'])($rec));
+        }
+
+        if ($module === 'Production') {
+            SecondaryPackagingService::attachBreakdownToProductions($actuallyUpdated);
+        }
+
+        foreach ($actuallyUpdated as $rec) {
             $recData = $rec->toArray();
             if ($isBulkBatch) {
                 $recData['_is_bulk_part'] = true;
@@ -1365,6 +1403,8 @@ class BulkRecordUpdateService
             if ($module === 'Production' && $secService) {
                 $enriched = $secService->enrichDetail([
                     'detail_production_category_id' => $detail->detail_production_category_id,
+                    'stockable_type' => $detail->stockable_type,
+                    'warehouse_operation' => $detail->warehouse_operation,
                     'package_type_id' => $detail->package_type_id,
                     'nbr_box' => $detail->nbr_box,
                 ], $recordDateStr, $secCategories, $secConfigs);
@@ -1442,7 +1482,8 @@ class BulkRecordUpdateService
         string $detailRelation,
         array $validatedFields,
         MoroccanTaxService $taxService,
-        bool $directionChanged = false
+        bool $directionChanged = false,
+        ?Collection $secConfigsByPkg = null
     ): void {
         $details = $record->{$detailRelation}()->whereNull('deleted_at')->get();
 
@@ -1460,14 +1501,67 @@ class BulkRecordUpdateService
                 $record->total_weight_invoice = $totalWeightInvoice;
             }
             $this->applyTaxFields('Charge', $record, $validatedFields, $taxService);
+            $record->save();
         } elseif ($module === 'Production') {
-            $totalSec = $details->isEmpty() ? 0.0 : round((float) $details->sum('secondary_packaging_cost'), 2);
-            $record->total_secondary_packaging_cost = $totalSec;
+            $record->save();
+            /** @var Production $record */
+            $record->load(['productionCategory', 'detailProductions.detailProductionCategory', 'detailProductionPackages.packageType']);
+            SecondaryPackagingService::recalculateProduction($record, $secConfigsByPkg);
         } elseif ($module === 'Shipping') {
             $this->applyTaxFields('Shipping', $record, $validatedFields, $taxService, $directionChanged);
+            $record->save();
+        } else {
+            $record->save();
+        }
+    }
+
+    /**
+     * Reverse DetailProductionPackage warehouse exits, delete orphaned detail_production_packages,
+     * and reset total_packaging_consumed = 0 when a Production moves to a category with enable_detail_package = false.
+     */
+    private function cleanupDisabledDetailPackages(Production $production): bool
+    {
+        $pkgRows = $production->detailProductionPackages()->whereNull('deleted_at')->get();
+        $hadConsumed = (float) ($production->total_packaging_consumed ?? 0) > 0;
+
+        if ($pkgRows->isEmpty() && !$hadConsumed) {
+            return false;
         }
 
-        $record->save();
+        $ledger = app(StockLotLedgerService::class);
+        $actor = auth()->user();
+
+        foreach ($pkgRows as $pkg) {
+            $reversals = $ledger->reverseBySource(
+                'DetailProductionPackage',
+                (int) $pkg->id,
+                "Production #{$production->id} category disabled detail packages",
+                $actor
+            );
+
+            if (empty($reversals)) {
+                $ops = WarehouseBalanceOperation::where('source_type', 'DetailProductionPackage')
+                    ->where('source_id', $pkg->id)
+                    ->get();
+                foreach ($ops as $op) {
+                    $balance = $op->warehouseBalance;
+                    $op->delete();
+                    if ($balance) {
+                        $balance->recalculateRemaining();
+                    }
+                }
+            }
+
+            $pkg->delete();
+        }
+
+        if ((float) ($production->total_packaging_consumed ?? 0) !== 0.0) {
+            $production->forceFill(['total_packaging_consumed' => 0])->save();
+        }
+
+        $production->unsetRelation('detailProductionPackages');
+
+        return true;
     }
 
     private function reloadRecordForWarehouse(string $module, Model $record, string $detailRelation): void
@@ -1475,9 +1569,11 @@ class BulkRecordUpdateService
         $with = match ($module) {
             'Charge' => [$detailRelation, 'supplier', 'origin', 'fishery'],
             'Production' => [
+                'productionCategory',
                 "{$detailRelation}.stockable",
                 "{$detailRelation}.detailProductionCategory",
                 "{$detailRelation}.warehouse",
+                'detailProductionPackages.packageType',
                 'supplier',
                 'client',
                 'origin',

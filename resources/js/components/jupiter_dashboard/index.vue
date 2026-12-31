@@ -74,6 +74,7 @@
       <v-col cols="12" lg="4">
         <JupiterStatistics
           :statistics="chartData.statistics"
+          :loading="loading"
         />
       </v-col>
     </v-row>
@@ -173,7 +174,7 @@ export default {
           category_stats: [],
           charges_category_stats: [],
           shipping_category_stats: [],
-          secondary_packaging: { total_cost: 0, items: [] },
+          secondary_packaging: { total_cost: 0, items: [], manual_count: 0, auto_count: 0 },
           yields: [],
         },
         category_options: {
@@ -278,13 +279,24 @@ export default {
       this.fetchData();
     },
     handleModelChanged(event) {
-      const relevant = ['charge', 'production', 'shipping', 'detail', 'guano', 'fish'];
+      const relevant = [
+        'charge',
+        'production',
+        'shipping',
+        'detail',
+        'guano',
+        'fish',
+        'packagesecondaryconfig',
+        'packagetype',
+        'detailproductionpackage',
+        'detailproductioncategory',
+      ];
       const modelName = (event?.model || '').toLowerCase();
       if (!modelName || relevant.some(r => modelName.includes(r))) {
         this.triggerSummarySnackbar(
           this.$t('live_sync_update') || 'Live Sync Update',
           this.$t('data_synchronized') || 'Factory data synchronized in real-time.',
-          'info'
+          '#0891B2'
         );
         this.debouncedFetch();
       }

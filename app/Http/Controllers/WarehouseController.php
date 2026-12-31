@@ -15,9 +15,11 @@ use App\Models\FishType;
 use App\Models\PackageType;
 use App\Models\FishTypeWap;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\SecondaryPackagingService;
 use App\Services\WarehouseCacheService;
 use App\Services\WarehouseHubService;
 use App\Services\WarehouseValuationService;
+use App\Support\DetailStockRegimeValidator;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -2414,6 +2416,7 @@ class WarehouseController extends Controller
 
             // Slim parent lookups using single-pass DB::table joins
             $detailChargeIds = [];
+            $detailProductionPackageIds = [];
             $detailProductionIds = [];
             $detailInventoryIds = [];
             $detailTransferIds = [];
@@ -2426,6 +2429,8 @@ class WarehouseController extends Controller
                 }
                 if (str_contains($src, 'DetailCharge')) {
                     $detailChargeIds[$sid] = true;
+                } elseif (str_contains($src, 'DetailProductionPackage')) {
+                    $detailProductionPackageIds[$sid] = true;
                 } elseif (str_contains($src, 'DetailProduction')) {
                     $detailProductionIds[$sid] = true;
                 } elseif (str_contains($src, 'Inventory')) {
@@ -2440,6 +2445,12 @@ class WarehouseController extends Controller
                 ->leftJoin('suppliers as s', 's.id', '=', 'c.supplier_id')
                 ->whereIn('dc.id', array_keys($detailChargeIds))
                 ->get(['dc.id', 'dc.charge_id', 's.name as supplier_name'])
+                ->keyBy('id')
+                ->all();
+
+            $detailProductionPackages = empty($detailProductionPackageIds) ? [] : DB::table('detail_production_packages as dpp')
+                ->whereIn('dpp.id', array_keys($detailProductionPackageIds))
+                ->get(['dpp.id', 'dpp.production_id'])
                 ->keyBy('id')
                 ->all();
 
@@ -2484,6 +2495,12 @@ class WarehouseController extends Controller
                         $supplier = $dc->supplier_name;
                     }
                     $key = "charge_{$parentId}_{$dateStr}";
+                } elseif (str_contains($src, 'DetailProductionPackage')) {
+                    $dpp = $detailProductionPackages[$sid] ?? null;
+                    $parentId = $dpp ? (int) ($dpp->production_id ?? $sid) : $sid;
+                    $voucherType = 'Production';
+                    $voucherNumber = $parentId;
+                    $key = "production_{$parentId}_{$dateStr}";
                 } elseif (str_contains($src, 'DetailProduction')) {
                     $dp = $detailProductions[$sid] ?? null;
                     $parentId = $dp ? (int) ($dp->production_id ?? $sid) : $sid;
@@ -4429,7 +4446,7 @@ class WarehouseController extends Controller
 
             $allowedWhIds = [];
             foreach ($filteredChambers as $whId => $whMeta) {
-                if (!$whMeta['is_carton_source']) {
+                if (!DetailStockRegimeValidator::isPackagingWarehouse($whMeta)) {
                     $allowedWhIds[] = $whId;
                 }
             }
@@ -4485,7 +4502,7 @@ class WarehouseController extends Controller
             foreach ($rows as $b) {
                 $whId = (int) $b->warehouse_id;
                 $whMeta = $allWarehousesMeta[$whId] ?? null;
-                if (!$whMeta || $whMeta['is_carton_source'] || !in_array($whMeta['stock_type'], Warehouse::MERCHANDISE_STOCK_TYPES, true)) {
+                if (!$whMeta || DetailStockRegimeValidator::isPackagingWarehouse($whMeta) || !in_array($whMeta['stock_type'], Warehouse::MERCHANDISE_STOCK_TYPES, true)) {
                     continue;
                 }
 
@@ -4737,11 +4754,9 @@ class WarehouseController extends Controller
                 && empty($filters['supplier_id']);
             $emballageWhIds = [];
             if ($includeEmballages) {
-                foreach ($allWarehousesMeta as $whId => $whMeta) {
-                    if ($whMeta['is_carton_source']) {
-                        $emballageWhIds[] = $whId;
-                    }
-                }
+                $emballageWhIds = SecondaryPackagingService::applyPackagingWarehouseScope(
+                    Warehouse::query()->whereNull('deleted_at')
+                )->pluck('id')->map(fn ($id) => (int) $id)->all();
             }
 
             if (!empty($emballageWhIds)) {

@@ -11,7 +11,6 @@ use App\Models\DetailShippingCategory;
 use App\Models\FishFamily;
 use App\Models\FishType;
 use App\Models\PackageType;
-use App\Models\PackageTypeComponent;
 use App\Models\Production;
 use App\Models\ProductionCategory;
 use App\Models\Role;
@@ -189,13 +188,7 @@ test('production category CRUD persists enable_detail_package and broadcasts Mod
     });
 });
 
-test('auth bootstrap /api/me eager-loads package_types components and parent_links', function () {
-    PackageTypeComponent::create([
-        'package_type_id' => $this->pkgCarton->id,
-        'target_package_type_id' => $this->pkgPolybag->id,
-        'multiplier' => 2.5,
-    ]);
-
+test('auth bootstrap /api/me returns package_types cleanly without linked components or parent_links', function () {
     $res = $this->getJson('/api/me');
     $res->assertStatus(200);
 
@@ -204,13 +197,14 @@ test('auth bootstrap /api/me eager-loads package_types components and parent_lin
     $polybag = $packageTypes->firstWhere('id', $this->pkgPolybag->id);
 
     expect($carton)->not->toBeNull();
-    expect($carton['components'])->toHaveCount(1);
-    expect((float) $carton['components'][0]['multiplier'])->toBe(2.5);
-    expect($carton['components'][0]['target_package_type']['id'])->toBe($this->pkgPolybag->id);
+    expect($carton['name_fr'])->toBe('Carton 20KG');
+    expect($carton)->not->toHaveKey('components');
+    expect($carton)->not->toHaveKey('parent_links');
 
     expect($polybag)->not->toBeNull();
-    expect($polybag['parent_links'])->toHaveCount(1);
-    expect($polybag['parent_links'][0]['package_type']['id'])->toBe($this->pkgCarton->id);
+    expect($polybag['name_fr'])->toBe('Sachet Plastique');
+    expect($polybag)->not->toHaveKey('components');
+    expect($polybag)->not->toHaveKey('parent_links');
 });
 
 // =========================================================================

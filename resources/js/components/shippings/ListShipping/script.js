@@ -512,6 +512,7 @@ export default {
     useFishProcessType().ensureLoaded?.();
     this._isActive = true;
     this._skipInitialActivated = true;
+    this._captureQcLabelSnapshot();
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     if (this.loadTableConfig) this.loadTableConfig();
     if (!this.invTaxOverridden) {
@@ -821,7 +822,30 @@ export default {
       }
       return [];
     },
+    _getQcKnownLabelKeys() {
+      return [
+        'qc_conformity_pass',
+        'qc_not_inspected',
+        'qc_conformity_warning',
+        'qc_conformity_fail',
+        'qc_conformity_pending',
+        'qc_grade_extra',
+        'qc_grade_a',
+        'qc_grade_b',
+        'qc_grade_non_admis',
+      ];
+    },
+    _captureQcLabelSnapshot() {
+      const snap = {};
+      for (const key of this._getQcKnownLabelKeys()) {
+        snap[key] = this.$t(key);
+      }
+      this._qcLabelSnapshot = snap;
+    },
     _buildQcRowFields(record) {
+      if (!this._qcLabelSnapshot) {
+        this._captureQcLabelSnapshot();
+      }
       const qcLoaded = Boolean(
         record && (
           Array.isArray(record.quality_controls) ||
@@ -832,9 +856,10 @@ export default {
       const qcList = this._normalizeQcList(record);
       const summary = summarizeRecordQc(qcList);
       const hasQc = Boolean(summary && summary.count > 0);
+      const notInspectedLabel = this.$t('qc_not_inspected');
       const statusLabel = hasQc
-        ? (summary.labelKey ? this.$t(summary.labelKey) : (summary.conformity_status || summary.overall_grade || null))
-        : null;
+        ? (summary.labelKey ? this.$t(summary.labelKey) : (summary.conformity_status || summary.overall_grade || notInspectedLabel))
+        : notInspectedLabel;
       return {
         quality_controls: qcList,
         quality_control: summary?.latest || record?.quality_control || null,
@@ -899,9 +924,57 @@ export default {
       return { patched: true, parentId: Number(existing.id) };
     },
     _refreshQcLabelsForLang() {
+      const oldToNew = new Map();
+      if (this._qcLabelSnapshot && typeof this._qcLabelSnapshot === 'object') {
+        for (const [key, oldLabel] of Object.entries(this._qcLabelSnapshot)) {
+          const newLabel = this.$t(key);
+          if (oldLabel && newLabel && oldLabel !== newLabel) {
+            oldToNew.set(oldLabel, newLabel);
+          }
+        }
+      }
+      const notInspectedLabel = this.$t('qc_not_inspected');
       for (const row of (this.shippings || [])) {
-        if (row?._qc_summary?.count > 0 && row._qc_summary.labelKey) {
-          row._qc_status = this.$t(row._qc_summary.labelKey);
+        if (!row) continue;
+        const prevLabel = row._qc_status;
+        let nextLabel;
+        if (row._qc_summary && row._qc_summary.count > 0) {
+          nextLabel = row._qc_summary.labelKey
+            ? this.$t(row._qc_summary.labelKey)
+            : (row._qc_summary.conformity_status || row._qc_summary.overall_grade || prevLabel || notInspectedLabel);
+        } else {
+          nextLabel = notInspectedLabel;
+        }
+        row._qc_status = nextLabel;
+        if (prevLabel && nextLabel && prevLabel !== nextLabel) {
+          oldToNew.set(prevLabel, nextLabel);
+        }
+      }
+      this._captureQcLabelSnapshot();
+      if (this.workerFilterOptions && Object.prototype.hasOwnProperty.call(this.workerFilterOptions, '_qc_status')) {
+        const nextOpts = { ...this.workerFilterOptions };
+        delete nextOpts._qc_status;
+        this.workerFilterOptions = nextOpts;
+      }
+      if (this.workerFilterOptionCounts && Object.prototype.hasOwnProperty.call(this.workerFilterOptionCounts, '_qc_status')) {
+        const nextCounts = { ...this.workerFilterOptionCounts };
+        delete nextCounts._qc_status;
+        this.workerFilterOptionCounts = nextCounts;
+      }
+      if (Array.isArray(this.colFilters?._qc_status) && this.colFilters._qc_status.length > 0 && oldToNew.size > 0) {
+        let changed = false;
+        const remapped = [];
+        const seen = new Set();
+        for (const val of this.colFilters._qc_status) {
+          const nextVal = oldToNew.get(val) || val;
+          if (nextVal !== val) changed = true;
+          if (!seen.has(nextVal)) {
+            seen.add(nextVal);
+            remapped.push(nextVal);
+          }
+        }
+        if (changed) {
+          this.colFilters._qc_status = remapped;
         }
       }
     },
@@ -1161,14 +1234,29 @@ export default {
       if (key === 'shipping_category_id') return this.catName(item.shipping_category_id);
       if (key === 'date') return this.main.formateDate(item.date);
       if (key === '_qc_status') {
-        if (item?._qc_summary?.count > 0) {
-          return item._qc_summary.labelKey ? this.$t(item._qc_summary.labelKey) : (item._qc_status || '-');
+        if (item?._qc_summary?.count > 0 && item._qc_summary.labelKey) {
+          return this.$t(item._qc_summary.labelKey);
         }
-        return item?._qc_status || '-';
+        return item?._qc_status || this.$t('qc_not_inspected');
       }
       const v = item[key]; return v == null ? '-' : String(v);
     },
     filterOpts(key) {
+      if (key === '_qc_status') {
+        const passLabel = this.$t('qc_conformity_pass');
+        const notInspectedLabel = this.$t('qc_not_inspected');
+        const canonical = [passLabel, notInspectedLabel].filter(Boolean);
+        const canonicalSet = new Set(canonical);
+        const extras = new Set();
+        const baseOpts = (this.workerFilterOptions && Array.isArray(this.workerFilterOptions[key]) && this.workerFilterOptions[key].length)
+          ? this.workerFilterOptions[key]
+          : (this.shippings || []).map(i => this.cellText(key, i));
+        baseOpts.forEach(v => {
+          if (v && v !== '-' && !canonicalSet.has(v)) extras.add(v);
+        });
+        const sortedExtras = [...extras].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+        return [...canonical, ...sortedExtras];
+      }
       if (this.workerFilterOptions && this.workerFilterOptions[key] && this.workerFilterOptions[key].length) {
         return this.workerFilterOptions[key];
       }
@@ -1181,6 +1269,29 @@ export default {
       return [...s].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     },
     filterCounts(key) {
+      if (key === '_qc_status') {
+        const passLabel = this.$t('qc_conformity_pass');
+        const notInspectedLabel = this.$t('qc_not_inspected');
+        const hasWorkerCounts = Boolean(
+          this.workerFilterOptionCounts &&
+          this.workerFilterOptionCounts[key] &&
+          Object.keys(this.workerFilterOptionCounts[key]).length > 0
+        );
+        const baseCounts = hasWorkerCounts ? { ...this.workerFilterOptionCounts[key] } : {};
+        if (!hasWorkerCounts) {
+          (this.shippings || []).forEach(i => {
+            const v = this.cellText(key, i);
+            if (v && v !== '-') baseCounts[v] = (baseCounts[v] || 0) + 1;
+          });
+        }
+        if (passLabel && baseCounts[passLabel] == null) {
+          baseCounts[passLabel] = 0;
+        }
+        if (notInspectedLabel && baseCounts[notInspectedLabel] == null) {
+          baseCounts[notInspectedLabel] = 0;
+        }
+        return baseCounts;
+      }
       if (this.workerFilterOptionCounts && this.workerFilterOptionCounts[key]) {
         return this.workerFilterOptionCounts[key];
       }

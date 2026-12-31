@@ -105,7 +105,6 @@ export default {
       workerDetailStatsByParent: null,
       _detailFilterVersion: 0,
       isWorkerFiltering: false,
-      recalculatingPackaging: false,
       summarySnackbar: {
         show: false,
         title: '',
@@ -132,6 +131,9 @@ export default {
     main() { return useMain() },
     canCreateProduction() {
       return useAuth().hasPermission('production.create');
+    },
+    canEditProduction() {
+      return useAuth().hasPermission('production.edit');
     },
     canViewQc() {
       return useAuth().hasPermission('quality_control.view');
@@ -481,86 +483,133 @@ export default {
       return (this.analyticsData?.equilibrium || []).reduce((s, p) => s + (p.y || 0), 0);
     },
     secondaryPackagingStats() {
-      const hasAdvFilter = this.activeAdvFilterCount > 0;
-      if (!hasAdvFilter && this.invoiceStatusFilter === 'all' && this.workerSecondaryPackagingStats) {
-        const rawComps = this.workerSecondaryPackagingStats;
-        const items = Object.values(rawComps).map(c => ({
-          ...c,
-          label: this.$t(c.key) || c.label,
-          qte: Math.round((c.qte || 0) * 1000) / 1000,
-          total_cost: Math.round((c.total_cost || 0) * 100) / 100,
-        }));
-        const calculatedTotal = items.reduce((sum, i) => sum + i.total_cost, 0);
+      const sortComponents = (a, b) => {
+        if (b.total_cost !== a.total_cost) return b.total_cost - a.total_cost;
+        if (b.qte !== a.qte) return b.qte - a.qte;
+        return String(a.label || a.name || a.key || '').localeCompare(String(b.label || b.name || b.key || ''));
+      };
+
+      if (
+        this.invoiceStatusFilter === 'all' &&
+        !this.isWorkerFiltering &&
+        this.workerSecondaryPackagingStats &&
+        Array.isArray(this.workerSecondaryPackagingStats.components)
+      ) {
+        const w = this.workerSecondaryPackagingStats;
+        const items = w.components
+          .map(c => ({
+            ...c,
+            label: c.name || c.label || c.key,
+            qte: Math.round((Number(c.qte) || 0) * 1000) / 1000,
+            total_cost: Math.round((Number(c.total_cost) || 0) * 100) / 100,
+          }))
+          .filter(c => c.qte > 0 || c.total_cost > 0)
+          .sort(sortComponents);
         return {
           items,
-          total_cost: Math.round(calculatedTotal * 100) / 100,
+          components: items,
+          total_cost: Math.round((Number(w.grandTotal) || 0) * 100) / 100,
+          totalBoxes: Math.round((Number(w.totalBoxes) || 0) * 100) / 100,
+          manualCount: Number(w.manualCount || 0),
+          autoCount: 0,
+          noneCount: Number(w.noneCount || 0),
         };
       }
-      const comps = {
-        caisses: { key: 'caisses', label: this.$t('caisses'), unit: 'U', qte: 0, total_cost: 0 },
-        cellophane: { key: 'cellophane', label: this.$t('cellophane'), unit: 'Kg', qte: 0, total_cost: 0 },
-        plastique: { key: 'plastique', label: this.$t('plastique'), unit: 'Kg', qte: 0, total_cost: 0 },
-        strapex: { key: 'strapex', label: this.$t('strapex'), unit: 'm', qte: 0, total_cost: 0 },
-        palletes: { key: 'palletes', label: this.$t('palletes'), unit: 'U', qte: 0, total_cost: 0 },
-        scotch: { key: 'scotch', label: this.$t('scotch'), unit: 'Rouleau', qte: 0, total_cost: 0 },
+
+      const comps = {};
+
+      const addComp = (key, name, unit, qte, cost, isCustom = false) => {
+        if (!key) return;
+        const safeQte = Number(qte || 0);
+        const safeCost = Number(cost || 0);
+        if (safeQte <= 0 && safeCost <= 0) return;
+        const resolvedUnit = unit || '';
+        if (!comps[key]) {
+          comps[key] = {
+            key,
+            label: name || key,
+            unit: resolvedUnit,
+            qte: 0,
+            total_cost: 0,
+            is_custom: Boolean(isCustom),
+          };
+        } else if (resolvedUnit && !comps[key].unit) {
+          comps[key].unit = resolvedUnit;
+        }
+        comps[key].qte += safeQte;
+        comps[key].total_cost += safeCost;
       };
 
       let directSum = 0;
+      let totalBoxes = 0;
+      let manualCount = 0;
+      let noneCount = 0;
 
       this.colFilteredItems.forEach(prod => {
-        const details = hasAdvFilter ? this.getFilteredDetails(prod) : (prod.detail_productions || []);
-        if (hasAdvFilter) {
-          directSum += details.reduce((sum, dp) => sum + Number(dp?.secondary_packaging_cost || 0), 0);
-        } else {
-          directSum += Number(prod.total_secondary_packaging_cost || 0);
+        const breakdown = this._parseSecPkgJson(prod.secondary_packaging_breakdown);
+        const mode = this.getProductionSecPkgMode(prod);
+
+        if (mode === 'manual') {
+          manualCount++;
+          const manualBreakdown =
+            breakdown &&
+            breakdown.mode !== 'automatic' &&
+            Array.isArray(breakdown.components) &&
+            breakdown.components.length > 0
+              ? breakdown
+              : null;
+          if (manualBreakdown) {
+            totalBoxes += Number(manualBreakdown.nbr_box || 0);
+            directSum += Number(manualBreakdown.total_cost ?? prod.total_secondary_packaging_cost ?? 0);
+            manualBreakdown.components.forEach(c => {
+              if (!c) return;
+              const k = c.key || c.name;
+              const q = Number(c.qte || 0);
+              const up = Number(c.unit_price ?? c.price ?? 0);
+              const tc = c.total_cost != null ? Number(c.total_cost) : (q * up);
+              addComp(k, c.name || k, c.unit || '', q, tc, c.is_custom);
+            });
+          } else {
+            const pkgRows = Array.isArray(prod.detail_production_packages) ? prod.detail_production_packages : [];
+            pkgRows.forEach((pr, idx) => {
+              const b = Number(pr?.nbr_box || 0);
+              const mult = Number(pr?.multiplier ?? 1) > 0 ? Number(pr.multiplier) : 1;
+              const qty = pr?.consumed_quantity != null ? Number(pr.consumed_quantity) : (b * mult);
+              totalBoxes += b;
+              const pt = pr?.package_type || (this.packageTypes || []).find(p => Number(p.id) === Number(pr?.package_type_id));
+              const pName = pt ? (pt[`name_${this.currentLang}`] || pt.name || pt.name_fr || pt.name_en || `#${pt.id}`) : `#${pr?.package_type_id || idx}`;
+              const up = Number(pr?.unit_price || 0);
+              const tc = pr?.total_cost != null ? Number(pr.total_cost) : (qty * up);
+              addComp(`pkg_${pr?.package_type_id || idx}`, pName, 'pcs', qty, tc, true);
+            });
+            directSum += Number(prod.total_secondary_packaging_cost || 0);
+          }
+          return;
         }
-        details.forEach(dp => {
-          let secDetails = dp.secondary_packaging_details;
-          if (typeof secDetails === 'string') {
-            try { secDetails = JSON.parse(secDetails); } catch (e) { secDetails = null; }
-          }
-          if (secDetails) {
-            const nbrBox = Number(secDetails.nbr_box || dp.nbr_box || 0);
-            if (Array.isArray(secDetails.components) && secDetails.components.length > 0) {
-              secDetails.components.forEach(c => {
-                const k = c.key || c.name;
-                if (!comps[k]) {
-                  comps[k] = { key: k, label: c.name || k, unit: c.unit || '', qte: 0, total_cost: 0 };
-                }
-                if (c.unit && !comps[k].unit) comps[k].unit = c.unit;
-                const qte = Number(c.qte || 0);
-                const price = Number(c.price || 0);
-                const compQte = nbrBox * qte;
-                const compCost = compQte * price;
-                comps[k].qte += compQte;
-                comps[k].total_cost += compCost;
-              });
-            } else {
-              ['caisses', 'cellophane', 'plastique', 'strapex', 'palletes', 'scotch'].forEach(comp => {
-                const qte = Number(secDetails[`${comp}_qte`] || 0);
-                const price = Number(secDetails[`${comp}_price`] || 0);
-                const compQte = nbrBox * qte;
-                const compCost = compQte * price;
-                comps[comp].qte += compQte;
-                comps[comp].total_cost += compCost;
-              });
-            }
-          }
-        });
+
+        noneCount++;
       });
 
-      const items = Object.values(comps).map(c => ({
-        ...c,
-        qte: Math.round(c.qte * 1000) / 1000,
-        total_cost: Math.round(c.total_cost * 100) / 100,
-      }));
+      const items = Object.values(comps)
+        .map(c => ({
+          ...c,
+          qte: Math.round(c.qte * 1000) / 1000,
+          total_cost: Math.round(c.total_cost * 100) / 100,
+        }))
+        .filter(c => c.qte > 0 || c.total_cost > 0)
+        .sort(sortComponents);
 
       const calculatedTotal = items.reduce((sum, i) => sum + i.total_cost, 0);
       const grandTotal = Math.max(Math.round(calculatedTotal * 100) / 100, Math.round(directSum * 100) / 100);
 
       return {
         items,
+        components: items,
         total_cost: grandTotal,
+        totalBoxes: Math.round(totalBoxes * 100) / 100,
+        manualCount,
+        autoCount: 0,
+        noneCount,
       };
     },
     categoryStats() {
@@ -727,6 +776,7 @@ export default {
     useFishProcessType().ensureLoaded?.();
     this._isActive = true;
     this._skipInitialActivated = true;
+    this._captureQcLabelSnapshot();
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     if (this.loadTableConfig) this.loadTableConfig();
     this.fetchProductions(true); this.fetchAnalytics(); this.fetchClosedYears(); mitt.on('model-changed', this.onMC);
@@ -1073,7 +1123,30 @@ export default {
       }
       return [];
     },
+    _getQcKnownLabelKeys() {
+      return [
+        'qc_conformity_pass',
+        'qc_not_inspected',
+        'qc_conformity_warning',
+        'qc_conformity_fail',
+        'qc_conformity_pending',
+        'qc_grade_extra',
+        'qc_grade_a',
+        'qc_grade_b',
+        'qc_grade_non_admis',
+      ];
+    },
+    _captureQcLabelSnapshot() {
+      const snap = {};
+      for (const key of this._getQcKnownLabelKeys()) {
+        snap[key] = this.$t(key);
+      }
+      this._qcLabelSnapshot = snap;
+    },
     _buildQcRowFields(record) {
+      if (!this._qcLabelSnapshot) {
+        this._captureQcLabelSnapshot();
+      }
       const qcLoaded = Boolean(
         record && (
           Array.isArray(record.quality_controls) ||
@@ -1084,9 +1157,10 @@ export default {
       const qcList = this._normalizeQcList(record);
       const summary = summarizeRecordQc(qcList);
       const hasQc = Boolean(summary && summary.count > 0);
+      const notInspectedLabel = this.$t('qc_not_inspected');
       const statusLabel = hasQc
-        ? (summary.labelKey ? this.$t(summary.labelKey) : (summary.conformity_status || summary.overall_grade || null))
-        : null;
+        ? (summary.labelKey ? this.$t(summary.labelKey) : (summary.conformity_status || summary.overall_grade || notInspectedLabel))
+        : notInspectedLabel;
       return {
         quality_controls: qcList,
         quality_control: summary?.latest || record?.quality_control || null,
@@ -1151,9 +1225,57 @@ export default {
       return { patched: true, parentId: Number(existing.id) };
     },
     _refreshQcLabelsForLang() {
+      const oldToNew = new Map();
+      if (this._qcLabelSnapshot && typeof this._qcLabelSnapshot === 'object') {
+        for (const [key, oldLabel] of Object.entries(this._qcLabelSnapshot)) {
+          const newLabel = this.$t(key);
+          if (oldLabel && newLabel && oldLabel !== newLabel) {
+            oldToNew.set(oldLabel, newLabel);
+          }
+        }
+      }
+      const notInspectedLabel = this.$t('qc_not_inspected');
       for (const row of (this.productions || [])) {
-        if (row?._qc_summary?.count > 0 && row._qc_summary.labelKey) {
-          row._qc_status = this.$t(row._qc_summary.labelKey);
+        if (!row) continue;
+        const prevLabel = row._qc_status;
+        let nextLabel;
+        if (row._qc_summary && row._qc_summary.count > 0) {
+          nextLabel = row._qc_summary.labelKey
+            ? this.$t(row._qc_summary.labelKey)
+            : (row._qc_summary.conformity_status || row._qc_summary.overall_grade || prevLabel || notInspectedLabel);
+        } else {
+          nextLabel = notInspectedLabel;
+        }
+        row._qc_status = nextLabel;
+        if (prevLabel && nextLabel && prevLabel !== nextLabel) {
+          oldToNew.set(prevLabel, nextLabel);
+        }
+      }
+      this._captureQcLabelSnapshot();
+      if (this.workerFilterOptions && Object.prototype.hasOwnProperty.call(this.workerFilterOptions, '_qc_status')) {
+        const nextOpts = { ...this.workerFilterOptions };
+        delete nextOpts._qc_status;
+        this.workerFilterOptions = nextOpts;
+      }
+      if (this.workerFilterOptionCounts && Object.prototype.hasOwnProperty.call(this.workerFilterOptionCounts, '_qc_status')) {
+        const nextCounts = { ...this.workerFilterOptionCounts };
+        delete nextCounts._qc_status;
+        this.workerFilterOptionCounts = nextCounts;
+      }
+      if (Array.isArray(this.colFilters?._qc_status) && this.colFilters._qc_status.length > 0 && oldToNew.size > 0) {
+        let changed = false;
+        const remapped = [];
+        const seen = new Set();
+        for (const val of this.colFilters._qc_status) {
+          const nextVal = oldToNew.get(val) || val;
+          if (nextVal !== val) changed = true;
+          if (!seen.has(nextVal)) {
+            seen.add(nextVal);
+            remapped.push(nextVal);
+          }
+        }
+        if (changed) {
+          this.colFilters._qc_status = remapped;
         }
       }
     },
@@ -1301,8 +1423,28 @@ export default {
         }
       } else if (model === 'DetailProduction' || model === 'DetailProductionPackage') {
         const prodId = Number(recordData?.production_id || d.production_id || 0);
-        if (!prodId || !this.productions.some(p => Number(p.id) === prodId)) return;
-        this._fetchAndPatchSingleProduction(prodId, 'updated', isOwnActor);
+        const actorName = d.actor_name || d.user_name || '';
+        if (prodId > 0 && this.productions.some(p => Number(p.id) === prodId)) {
+          if (this._isActive) {
+            this._fetchAndPatchSingleProduction(prodId, 'updated', isOwnActor);
+          } else {
+            this._wsDirty = true;
+          }
+        } else if (model === 'DetailProductionPackage') {
+          if (this._isActive) {
+            this.fetchProductions(true);
+            this.fetchAnalytics();
+            if (!isOwnActor && typeof this.triggerSummarySnackbar === 'function') {
+              this.triggerSummarySnackbar(
+                this.$t('realtime_sync'),
+                this.$t('detail_package_section_title') + (actorName ? ` (${actorName})` : ''),
+                '#00897B'
+              );
+            }
+          } else {
+            this._wsDirty = true;
+          }
+        }
       } else if (model === 'SupplierInvoice') {
         const patched = patchLinkedInvoiceRefs(this.productions, d, {
           targetIdsField: 'production_ids',
@@ -1351,13 +1493,20 @@ export default {
         }
         this._syncWorkerAfterPatch();
         if (!isOwnActor) this._notifyWsSync(action, res.parentId, 'QC');
-      } else if (model === 'PackageSecondaryConfig') {
-        if (!isOwnActor && this._isActive && typeof this.triggerSummarySnackbar === 'function') {
-          this.triggerSummarySnackbar(
-            this.$t('realtime_sync'),
-            this.$t('secondary_packaging_config') + (d.actor_name ? ` (${d.actor_name})` : ''),
-            '#00897B'
-          );
+      } else if (model === 'DetailProductionCategory') {
+        const actorName = d.actor_name || d.user_name || '';
+        if (this._isActive) {
+          this.fetchProductions(true);
+          this.fetchAnalytics();
+          if (!isOwnActor && typeof this.triggerSummarySnackbar === 'function') {
+            this.triggerSummarySnackbar(
+              this.$t('realtime_sync'),
+              this.$t('detail_production_category') + (actorName ? ` (${actorName})` : ''),
+              '#00897B'
+            );
+          }
+        } else {
+          this._wsDirty = true;
         }
       } else if (model === 'FishProcessType' || model === 'FishType' || model === 'FishFamily') {
         this._syncCatalogRefsOnRows(model, recordData);
@@ -1458,13 +1607,138 @@ export default {
       const name = kind === 'supplier' ? 'view_supplier_invoice' : 'view_client_invoice';
       this.$router.push({ name, query: { ids } });
     },
+    _parseSecPkgJson(val) {
+      if (val && typeof val === 'object') return val;
+      if (typeof val === 'string' && val.trim() !== '') {
+        try {
+          const parsed = JSON.parse(val);
+          return parsed && typeof parsed === 'object' ? parsed : null;
+        } catch (e) {
+          return null;
+        }
+      }
+      return null;
+    },
+    getProductionSecPkgMode(prod) {
+      if (!prod) return 'none';
+      if (Array.isArray(prod.detail_production_packages) && prod.detail_production_packages.length > 0) {
+        return 'manual';
+      }
+      if (prod.secondary_packaging_mode === 'manual') {
+        return 'manual';
+      }
+      const breakdown = this._parseSecPkgJson(prod.secondary_packaging_breakdown);
+      if (breakdown && breakdown.mode === 'manual' && Array.isArray(breakdown.components) && breakdown.components.length > 0) {
+        return 'manual';
+      }
+      return 'none';
+    },
+    getSecPkgModeMeta(mode) {
+      if (mode === 'manual') {
+        return {
+          mode: 'manual',
+          label: this.$t('secondary_packaging_source_manual'),
+          color: '#00897B',
+          icon: 'mdi-package-variant-closed',
+        };
+      }
+      return {
+        mode: 'none',
+        label: this.$t('secondary_packaging_source_none'),
+        color: 'grey',
+        icon: 'mdi-minus-circle-outline',
+      };
+    },
+    getProductionSecPkgCost(prod) {
+      if (!prod || this.getProductionSecPkgMode(prod) !== 'manual') return 0;
+      const breakdown = this._parseSecPkgJson(prod.secondary_packaging_breakdown);
+      const manualBreakdown = breakdown && breakdown.mode !== 'automatic' ? breakdown : null;
+      const raw = prod.total_secondary_packaging_cost != null
+        ? Number(prod.total_secondary_packaging_cost)
+        : Number(manualBreakdown?.total_cost || 0);
+      if (Number.isFinite(raw) && raw > 0) {
+        return Math.round(raw * 100) / 100;
+      }
+      const pkgRows = Array.isArray(prod.detail_production_packages) ? prod.detail_production_packages : [];
+      if (pkgRows.length > 0) {
+        const rowSum = pkgRows.reduce((sum, pkg) => sum + this.getPkgRowTotalCost(prod, pkg), 0);
+        if (Number.isFinite(rowSum) && rowSum > 0) {
+          return Math.round(rowSum * 100) / 100;
+        }
+      }
+      return 0;
+    },
+    getItemPkgUnitPriceMap(item) {
+      const map = new Map();
+      const breakdown = this._parseSecPkgJson(item?.secondary_packaging_breakdown);
+      const comps = Array.isArray(breakdown?.components) ? breakdown.components : [];
+      for (let i = 0; i < comps.length; i++) {
+        const c = comps[i];
+        if (!c) continue;
+        let pid = Number(c.package_type_id || 0);
+        if (!pid && typeof c.key === 'string' && c.key.startsWith('pkg_')) {
+          pid = Number(c.key.slice(4));
+        }
+        const up = Number(c.unit_price ?? c.price ?? 0);
+        if (pid > 0 && Number.isFinite(up) && up > 0) {
+          map.set(pid, Math.round(up * 100) / 100);
+        }
+      }
+      return map;
+    },
+    getPkgRowUnitPrice(item, pkg) {
+      if (!pkg) return 0;
+      const direct = pkg.unit_price !== undefined && pkg.unit_price !== null ? Number(pkg.unit_price) : NaN;
+      if (Number.isFinite(direct) && direct > 0) {
+        return Math.round(direct * 100) / 100;
+      }
+      const pid = Number(pkg.package_type_id || 0);
+      if (pid > 0) {
+        const mapped = Number(this.getItemPkgUnitPriceMap(item).get(pid) || 0);
+        if (Number.isFinite(mapped) && mapped > 0) {
+          return Math.round(mapped * 100) / 100;
+        }
+      }
+      const directTotal = pkg.total_cost !== undefined && pkg.total_cost !== null ? Number(pkg.total_cost) : NaN;
+      const qty = pkg.consumed_quantity !== undefined && pkg.consumed_quantity !== null
+        ? Number(pkg.consumed_quantity)
+        : (Number(pkg.nbr_box || 0) * (Number(pkg.multiplier ?? 1) || 1));
+      if (Number.isFinite(directTotal) && directTotal > 0 && Number.isFinite(qty) && qty > 0) {
+        return Math.round((directTotal / qty) * 100) / 100;
+      }
+      return 0;
+    },
+    getPkgRowTotalCost(item, pkg) {
+      if (!pkg) return 0;
+      const direct = pkg.total_cost !== undefined && pkg.total_cost !== null ? Number(pkg.total_cost) : NaN;
+      if (Number.isFinite(direct) && direct > 0) {
+        return Math.round(direct * 100) / 100;
+      }
+      const up = this.getPkgRowUnitPrice(item, pkg);
+      if (up <= 0) return 0;
+      const qty = pkg.consumed_quantity !== undefined && pkg.consumed_quantity !== null
+        ? Number(pkg.consumed_quantity)
+        : (Number(pkg.nbr_box || 0) * (Number(pkg.multiplier ?? 1) || 1));
+      if (!Number.isFinite(qty) || qty <= 0) return 0;
+      return Math.round(qty * up * 100) / 100;
+    },
+    getItemTotalPackagingCost(item) {
+      const rows = Array.isArray(item?.detail_production_packages) ? item.detail_production_packages : [];
+      if (rows.length > 0) {
+        const sum = Math.round(rows.reduce((acc, pkg) => acc + this.getPkgRowTotalCost(item, pkg), 0) * 100) / 100;
+        if (sum > 0) return sum;
+      }
+      return this.getProductionSecPkgCost(item);
+    },
     mapProduction(c) {
+      const normalizedDetails = Array.isArray(c.detail_productions) ? c.detail_productions : [];
+      const parsedBreakdown = this._parseSecPkgJson(c.secondary_packaging_breakdown);
       const totWeight = Number(c.total_weight ?? 0) > 0
         ? Number(c.total_weight)
-        : (c.detail_productions || []).reduce((s, dp) => s + Number(dp.weight || 0), 0);
+        : normalizedDetails.reduce((s, dp) => s + Number(dp.weight || 0), 0);
       const totPrice = Number(c.total_price ?? 0) > 0
         ? Number(c.total_price)
-        : (c.detail_productions || []).reduce((s, dp) => s + Number(dp.total_price || (Number(dp.weight || dp.nbr_box || 0) * Number(dp.unit_price || 0)) || 0), 0);
+        : normalizedDetails.reduce((s, dp) => s + Number(dp.total_price || (Number(dp.weight || dp.nbr_box || 0) * Number(dp.unit_price || 0)) || 0), 0);
       const detailPackages = Array.isArray(c.detail_production_packages) ? c.detail_production_packages : [];
       const rawTotalPkg = c.total_packaging_consumed != null ? Number(c.total_packaging_consumed) : null;
       const totalPackagingConsumed = rawTotalPkg != null && Number.isFinite(rawTotalPkg)
@@ -1475,14 +1749,21 @@ export default {
               : (Number(pkg?.nbr_box || 0) * (Number(pkg?.multiplier ?? 1) || 1));
             return s + (Number.isFinite(qty) ? qty : 0);
           }, 0) * 100) / 100;
-
-      return {
+      const baseMapped = {
         ...c,
         id: Number(c.id),
         total_weight: totWeight,
         total_price: totPrice,
+        detail_productions: normalizedDetails,
         detail_production_packages: detailPackages,
         total_packaging_consumed: totalPackagingConsumed,
+        secondary_packaging_breakdown: parsedBreakdown,
+      };
+      const secPkgMode = this.getProductionSecPkgMode(baseMapped);
+
+      return {
+        ...baseMapped,
+        secondary_packaging_mode: secPkgMode,
         _suppliers: c.supplier?.name || c.client?.name || '-',
         _tracking: (c.production_tracking_number || []).join(', ') || '-',
         _charge: c.charge ? `#${c.charge.id} - ${c.charge.date ? c.charge.date.slice(0, 10) : ''}` : ' -',
@@ -1637,10 +1918,10 @@ export default {
       if (key === 'date') return this.main.formateDate(item.date);
       if (key === 'production_type') return item.production_type ? this.$t(item.production_type) : '-';
       if (key === '_qc_status') {
-        if (item?._qc_summary?.count > 0) {
-          return item._qc_summary.labelKey ? this.$t(item._qc_summary.labelKey) : (item._qc_status || '-');
+        if (item?._qc_summary?.count > 0 && item._qc_summary.labelKey) {
+          return this.$t(item._qc_summary.labelKey);
         }
-        return item?._qc_status || '-';
+        return item?._qc_status || this.$t('qc_not_inspected');
       }
       const v = item[key]; return v == null ? '-' : String(v);
     },
@@ -1652,6 +1933,21 @@ export default {
       return '#00897B';
     },
     filterOpts(key) {
+      if (key === '_qc_status') {
+        const passLabel = this.$t('qc_conformity_pass');
+        const notInspectedLabel = this.$t('qc_not_inspected');
+        const canonical = [passLabel, notInspectedLabel].filter(Boolean);
+        const canonicalSet = new Set(canonical);
+        const extras = new Set();
+        const baseOpts = (this.workerFilterOptions && Array.isArray(this.workerFilterOptions[key]) && this.workerFilterOptions[key].length)
+          ? this.workerFilterOptions[key]
+          : (this.productions || []).map(i => this.cellText(key, i));
+        baseOpts.forEach(v => {
+          if (v && v !== '-' && !canonicalSet.has(v)) extras.add(v);
+        });
+        const sortedExtras = [...extras].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+        return [...canonical, ...sortedExtras];
+      }
       if (this.workerFilterOptions && this.workerFilterOptions[key] && this.workerFilterOptions[key].length) {
         return this.workerFilterOptions[key];
       }
@@ -1664,6 +1960,29 @@ export default {
       return [...s].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     },
     filterCounts(key) {
+      if (key === '_qc_status') {
+        const passLabel = this.$t('qc_conformity_pass');
+        const notInspectedLabel = this.$t('qc_not_inspected');
+        const hasWorkerCounts = Boolean(
+          this.workerFilterOptionCounts &&
+          this.workerFilterOptionCounts[key] &&
+          Object.keys(this.workerFilterOptionCounts[key]).length > 0
+        );
+        const baseCounts = hasWorkerCounts ? { ...this.workerFilterOptionCounts[key] } : {};
+        if (!hasWorkerCounts) {
+          (this.productions || []).forEach(i => {
+            const v = this.cellText(key, i);
+            if (v && v !== '-') baseCounts[v] = (baseCounts[v] || 0) + 1;
+          });
+        }
+        if (passLabel && baseCounts[passLabel] == null) {
+          baseCounts[passLabel] = 0;
+        }
+        if (notInspectedLabel && baseCounts[notInspectedLabel] == null) {
+          baseCounts[notInspectedLabel] = 0;
+        }
+        return baseCounts;
+      }
       if (this.workerFilterOptionCounts && this.workerFilterOptionCounts[key]) {
         return this.workerFilterOptionCounts[key];
       }
@@ -1842,11 +2161,10 @@ export default {
       const groups = {};
       this.getFilteredDetails(prod).forEach(dc => {
         const catId = dc.detail_production_category_id;
-        if (!groups[catId]) groups[catId] = { category: dc.detail_production_category, items: [], totalW: 0, totalP: 0, totalSecPack: 0 };
+        if (!groups[catId]) groups[catId] = { category: dc.detail_production_category, items: [], totalW: 0, totalP: 0 };
         groups[catId].items.push(dc);
         groups[catId].totalW += Number(dc.weight || 0);
         groups[catId].totalP += Number(dc.total_price || 0);
-        groups[catId].totalSecPack += Number(dc.secondary_packaging_cost || 0);
       });
       prod._cachedGroupDetails = Object.values(groups);
       prod._cachedGroupDetailsVersion = version;
@@ -2260,45 +2578,8 @@ export default {
         }
       }, interval);
     },
-    async updatePackageSecondaryPackaging() {
-      this.recalculatingPackaging = true;
-      try {
-        const ds = this.fmtDate(this.dateRange[0]);
-        const de = this.fmtDate(this.dateRange[1] || this.dateRange[0]);
-        const res = await axios.post('/api/productions/recalculate-secondary-packaging', {
-          date_start: ds,
-          date_end: de,
-        });
-        const result = res.data?.result || {};
-        const count = result.productions_count ?? 0;
-        const totalCost = this.main.formatDisplayNumber(result.total_secondary_packaging_cost ?? 0);
-        await Promise.all([this.fetchProductions(), this.fetchAnalytics()]);
-        this.triggerSummarySnackbar(
-          this.$t('secondary_packaging_recalculated_success'),
-          `${count} ${this.$t('productions_updated')} • ${totalCost} ${this.main.currency}`,
-          'success'
-        );
-      } catch (e) {
-        console.error(e);
-        this.triggerSummarySnackbar(
-          this.$t('error_occurred'),
-          e.response?.data?.message || 'Recalculation failed',
-          'error'
-        );
-      } finally {
-        this.recalculatingPackaging = false;
-      }
-    },
-    getPackagingIcon(key) {
-      const icons = {
-        caisses: 'mdi-package-variant-closed',
-        cellophane: 'mdi-layers-triple-outline',
-        plastique: 'mdi-shopping-outline',
-        strapex: 'mdi-tape-measure',
-        palletes: 'mdi-pallet',
-        scotch: 'mdi-sticker-circle-outline',
-      };
-      return icons[key] || 'mdi-package-variant-closed';
+    getPackagingIcon() {
+      return 'mdi-package-variant-closed';
     },
   },
 };

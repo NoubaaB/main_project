@@ -6,6 +6,7 @@ import {
   sanitizeWorkerPayload,
   filterWorkerFn,
   createListWorker,
+  extractColumnOptions,
   extractAdvFilterOptions,
   filterDetailsByAdvFilter,
   getDetailMatchKey,
@@ -3003,5 +3004,504 @@ describe('filtered detail-level summary totals (detailTotals, detailStatsByParen
       isDetailFiltered: true,
     });
     expect(worker.isRunning.value).toBe(false);
+  });
+});
+
+describe('_qc_status header filter indexing, counts, filtering, and search across production, charge, and shipping', () => {
+  function makeQcProductionItems() {
+    return [
+      {
+        id: 5001,
+        date: '2026-09-01',
+        production_category_id: 10,
+        production_type: 'frozen',
+        total_weight: 1000,
+        total_price: 8000,
+        _qc_status: 'Conforming',
+        detail_productions: [
+          {
+            id: 50011,
+            warehouse_id: 1,
+            stockable_type: 'FishType',
+            stockable_id: 101,
+            weight: 1000,
+            total_price: 8000,
+            nbr_box: 50,
+          },
+        ],
+      },
+      {
+        id: 5002,
+        date: '2026-09-02',
+        production_category_id: 10,
+        production_type: 'frozen',
+        total_weight: 700,
+        total_price: 5600,
+        _qc_status: 'Not Inspected',
+        detail_productions: [
+          {
+            id: 50021,
+            warehouse_id: 1,
+            stockable_type: 'FishType',
+            stockable_id: 102,
+            weight: 700,
+            total_price: 5600,
+            nbr_box: 35,
+          },
+        ],
+      },
+      {
+        id: 5003,
+        date: '2026-09-03',
+        production_category_id: 20,
+        production_type: 'frozen',
+        total_weight: 450,
+        total_price: 4050,
+        _qc_status: 'Not Inspected',
+        detail_productions: [
+          {
+            id: 50031,
+            warehouse_id: 2,
+            stockable_type: 'FishType',
+            stockable_id: 103,
+            weight: 450,
+            total_price: 4050,
+            nbr_box: 20,
+          },
+        ],
+      },
+      {
+        id: 5004,
+        date: '2026-09-04',
+        production_category_id: 20,
+        production_type: 'guano',
+        total_weight: 300,
+        total_price: 1500,
+        _qc_status: 'Non-Conforming',
+        detail_productions: [
+          {
+            id: 50041,
+            warehouse_id: 2,
+            stockable_type: 'GuanoType',
+            stockable_id: 201,
+            weight: 300,
+            total_price: 1500,
+            nbr_box: 10,
+          },
+        ],
+      },
+      {
+        id: 5005,
+        date: '2026-09-05',
+        production_category_id: 10,
+        production_type: 'frozen',
+        total_weight: 200,
+        total_price: 1200,
+        _qc_status: null, // Unmapped/null stays '-' and is excluded from filterOptions
+        detail_productions: [],
+      },
+    ];
+  }
+
+  it('indexes and counts _qc_status values from the full dataset and filters accurately for Conforming, Not Inspected, both, and Non-Conforming', () => {
+    const items = makeQcProductionItems();
+    const allHeaderKeys = ['date', 'production_category_id', '_qc_status'];
+
+    // 1. Unfiltered indexing & counts (null excluded)
+    const baseRes = filterWorkerFn({
+      ...baseLookups,
+      items,
+      moduleType: 'production',
+      langCode: 'en',
+      allHeaderKeys,
+    });
+    expect(baseRes.filterOptions._qc_status).toEqual([
+      'Conforming',
+      'Non-Conforming',
+      'Not Inspected',
+    ]);
+    expect(baseRes.filterOptionCounts._qc_status).toEqual({
+      Conforming: 1,
+      'Not Inspected': 2,
+      'Non-Conforming': 1,
+    });
+    expect(baseRes.filteredIds).toEqual([5001, 5002, 5003, 5004, 5005]);
+
+    // 2. Filter by "Conforming" ONLY — options & counts MUST stay intact from full dataset
+    const conformingRes = filterWorkerFn({
+      ...baseLookups,
+      items,
+      moduleType: 'production',
+      langCode: 'en',
+      allHeaderKeys,
+      colFilters: { _qc_status: ['Conforming'] },
+    });
+    expect(conformingRes.filteredIds).toEqual([5001]);
+    expect(conformingRes.totals.totalWeight).toBe(1000);
+    expect(conformingRes.filterOptionCounts._qc_status).toEqual({
+      Conforming: 1,
+      'Not Inspected': 2,
+      'Non-Conforming': 1,
+    });
+
+    // 3. Filter by "Not Inspected" ONLY
+    const notInspectedRes = filterWorkerFn({
+      ...baseLookups,
+      items,
+      moduleType: 'production',
+      langCode: 'en',
+      allHeaderKeys,
+      colFilters: { _qc_status: ['Not Inspected'] },
+    });
+    expect(notInspectedRes.filteredIds).toEqual([5002, 5003]);
+    expect(notInspectedRes.totals.totalWeight).toBe(1150);
+
+    // 4. Filter by BOTH "Conforming" and "Not Inspected"
+    const bothRes = filterWorkerFn({
+      ...baseLookups,
+      items,
+      moduleType: 'production',
+      langCode: 'en',
+      allHeaderKeys,
+      colFilters: { _qc_status: ['Conforming', 'Not Inspected'] },
+    });
+    expect(bothRes.filteredIds).toEqual([5001, 5002, 5003]);
+    expect(bothRes.totals.totalWeight).toBe(2150);
+
+    // 5. Filter by additional status "Non-Conforming"
+    const failRes = filterWorkerFn({
+      ...baseLookups,
+      items,
+      moduleType: 'production',
+      langCode: 'en',
+      allHeaderKeys,
+      colFilters: { _qc_status: ['Non-Conforming'] },
+    });
+    expect(failRes.filteredIds).toEqual([5004]);
+    expect(failRes.totals.totalPrice).toBe(1500);
+
+    // 6. extractColumnOptions sync helper parity (also skips null / blank)
+    const syncCols = extractColumnOptions(items, ['_qc_status']);
+    expect(syncCols.options._qc_status).toEqual(['Conforming', 'Non-Conforming', 'Not Inspected']);
+    expect(syncCols.counts._qc_status).toEqual({
+      Conforming: 1,
+      'Not Inspected': 2,
+      'Non-Conforming': 1,
+    });
+  });
+
+  it('matches _qc_status via searchQuery and colFilters across charge, production, and shipping (worker + sync parity + Blob Worker)', async () => {
+    const chargeItems = [
+      { id: 1, date: '2026-09-01', charge_category_id: 10, total_weight: 500, total_price: 2500, _qc_status: 'Conforme', detail_charges: [{ id: 11, warehouse_id: 1, stockable_type: 'FishType', stockable_id: 101, weight: 500, weight_invoice: 500, total_price: 2500, nbr_box: 25 }] },
+      { id: 2, date: '2026-09-02', charge_category_id: 10, total_weight: 400, total_price: 2000, _qc_status: 'Non contrôlé', detail_charges: [{ id: 12, warehouse_id: 1, stockable_type: 'FishType', stockable_id: 102, weight: 400, weight_invoice: 400, total_price: 2000, nbr_box: 20 }] },
+    ];
+    const shippingItems = [
+      { id: 10, date: '2026-09-01', shipping_category_id: 20, total_weight: 800, total_price: 6400, _qc_status: 'Conforming', detail_shippings: [{ id: 101, warehouse_id: 1, stockable_type: 'FishType', stockable_id: 101, weight: 800, total_price: 6400, nbr_box: 40 }] },
+      { id: 11, date: '2026-09-02', shipping_category_id: 20, total_weight: 300, total_price: 2400, _qc_status: 'No inspeccionado', detail_shippings: [{ id: 102, warehouse_id: 2, stockable_type: 'FishType', stockable_id: 104, weight: 300, total_price: 2400, nbr_box: 15 }] },
+    ];
+
+    // Charge search & colFilter in FR
+    const chargeSearch = filterWorkerFn({
+      ...baseLookups,
+      items: chargeItems,
+      moduleType: 'charge',
+      langCode: 'fr',
+      allHeaderKeys: ['_qc_status'],
+      searchQuery: 'non contrôlé',
+    });
+    expect(chargeSearch.filteredIds).toEqual([2]);
+    expect(chargeSearch.hasDetailFilter).toBe(false); // parent-level match, NOT detail-narrowed
+    const chargeSyncDetail = filterDetailsForItem(chargeItems[1], {
+      moduleType: 'charge',
+      searchQuery: 'non contrôlé',
+      lookups: baseLookups,
+      lang: 'fr',
+    });
+    expect(chargeSyncDetail.isDetailNarrowed).toBe(false);
+    expect(chargeSyncDetail.matchedCount).toBe(1);
+
+    const chargeCol = filterWorkerFn({
+      ...baseLookups,
+      items: chargeItems,
+      moduleType: 'charge',
+      langCode: 'fr',
+      allHeaderKeys: ['_qc_status'],
+      colFilters: { _qc_status: ['Conforme'] },
+    });
+    expect(chargeCol.filteredIds).toEqual([1]);
+    expect(chargeCol.filterOptionCounts._qc_status).toEqual({
+      Conforme: 1,
+      'Non contrôlé': 1,
+    });
+
+    // Production search on _qc_status
+    const prodItems = makeQcProductionItems();
+    const prodSearch = filterWorkerFn({
+      ...baseLookups,
+      items: prodItems,
+      moduleType: 'production',
+      langCode: 'en',
+      searchQuery: 'not inspected',
+    });
+    expect(prodSearch.filteredIds).toEqual([5002, 5003]);
+    expect(prodSearch.hasDetailFilter).toBe(false);
+    const prodSyncTotals = computeDetailTotalsForItems([prodItems[1], prodItems[2]], {
+      moduleType: 'production',
+      searchQuery: 'not inspected',
+      lookups: baseLookups,
+      lang: 'en',
+    });
+    expect(prodSyncTotals).toEqual(prodSearch.detailTotals);
+
+    // Shipping search & colFilter
+    const shipSearch = filterWorkerFn({
+      ...baseLookups,
+      items: shippingItems,
+      moduleType: 'shipping',
+      langCode: 'es',
+      allHeaderKeys: ['_qc_status'],
+      searchQuery: 'no inspeccionado',
+    });
+    expect(shipSearch.filteredIds).toEqual([11]);
+    expect(shipSearch.hasDetailFilter).toBe(false);
+
+    // Blob Worker serialization + createListWorker sync fallback parity
+    const isolated = new Function(`return (${filterWorkerFn.toString()})`)();
+    const isolatedRes = isolated({
+      ...baseLookups,
+      items: prodItems,
+      moduleType: 'production',
+      allHeaderKeys: ['_qc_status'],
+      colFilters: { _qc_status: ['Not Inspected'] },
+    });
+    expect(isolatedRes.filteredIds).toEqual([5002, 5003]);
+    expect(isolatedRes.filterOptions._qc_status).toEqual(['Conforming', 'Non-Conforming', 'Not Inspected']);
+
+    delete globalThis.Worker;
+    const worker = createListWorker({ window: globalThis });
+    const workerRes = await worker.run({
+      ...baseLookups,
+      items: prodItems,
+      moduleType: 'production',
+      allHeaderKeys: ['_qc_status'],
+      colFilters: { _qc_status: ['Conforming', 'Non-Conforming'] },
+    });
+    expect(workerRes.filteredIds).toEqual([5001, 5004]);
+    expect(workerRes.filterOptionCounts._qc_status).toEqual({
+      Conforming: 1,
+      'Not Inspected': 2,
+      'Non-Conforming': 1,
+    });
+  });
+});
+
+describe('secondaryPackagingStats packaging consumption cleanup & aggregation', () => {
+  it('omits zeroed legacy PackageSecondaryConfig rows on empty datasets and productions without packaging', () => {
+    const legacyZeroSeeds = {
+      caisses: { key: 'caisses', name: 'caisses', unit: 'U', qte: 0, total_cost: 0, unit_price: 0, is_custom: false },
+      cellophane: { key: 'cellophane', name: 'cellophane', unit: 'Kg', qte: 0, total_cost: 0, unit_price: 0, is_custom: false },
+      plastique: { key: 'plastique', name: 'plastique', unit: 'Kg', qte: 0, total_cost: 0, unit_price: 0, is_custom: false },
+      strapex: { key: 'strapex', name: 'strapex', unit: 'm', qte: 0, total_cost: 0, unit_price: 0, is_custom: false },
+      palletes: { key: 'palletes', name: 'palletes', unit: 'U', qte: 0, total_cost: 0, unit_price: 0, is_custom: false },
+      scotch: { key: 'scotch', name: 'scotch', unit: 'Rouleau', qte: 0, total_cost: 0, unit_price: 0, is_custom: false },
+    };
+
+    // 1. Empty items list -> components MUST be [] (never 6 zeroed legacy rows)
+    const emptyRes = filterWorkerFn({
+      ...baseLookups,
+      items: [],
+      moduleType: 'production',
+      secondaryPackagingComps: legacyZeroSeeds,
+    });
+    expect(emptyRes.secondaryPackagingStats).toEqual({
+      components: [],
+      grandTotal: 0,
+      totalBoxes: 0,
+      manualCount: 0,
+      autoCount: 0,
+      noneCount: 0,
+    });
+
+    // 2. Non-empty production with zero packaging -> components MUST be []
+    const noneRes = filterWorkerFn({
+      ...baseLookups,
+      items: [
+        {
+          id: 7001,
+          date: '2026-09-10',
+          production_category_id: 20,
+          production_type: 'guano',
+          total_weight: 500,
+          total_price: 2000,
+          total_secondary_packaging_cost: 0,
+          secondary_packaging_mode: 'none',
+          secondary_packaging_breakdown: null,
+          detail_production_packages: [],
+          detail_productions: [],
+        },
+      ],
+      moduleType: 'production',
+      secondaryPackagingComps: legacyZeroSeeds,
+    });
+    expect(noneRes.secondaryPackagingStats.components).toEqual([]);
+    expect(noneRes.secondaryPackagingStats.grandTotal).toBe(0);
+    expect(noneRes.secondaryPackagingStats.noneCount).toBe(1);
+  });
+
+  it('aggregates strictly from user-entered packaging articles (secondary_packaging_breakdown & detail_production_packages), ignores legacy automatic detail_productions.secondary_packaging_details, and sorts by total_cost DESC, qte DESC', () => {
+    const pkgLookups = {
+      ...baseLookups,
+      packageTypes: [
+        { id: 301, name: 'Carton 20kg', name_en: 'Carton 20kg', name_fr: 'Carton 20kg' },
+        { id: 302, name: 'Polybag 1kg', name_en: 'Polybag 1kg', name_fr: 'Sachet 1kg' },
+        { id: 303, name: 'Stretch Film', name_en: 'Stretch Film', name_fr: 'Film étirable' },
+      ],
+    };
+
+    const items = [
+      {
+        // Production A: manual mode WITH backend secondary_packaging_breakdown AND detail_production_packages
+        // MUST aggregate from breakdown ONLY (zero double-counting!) and skip any 0-qty/0-cost entries.
+        id: 7101,
+        date: '2026-09-12',
+        production_category_id: 10,
+        production_type: 'frozen',
+        total_weight: 1000,
+        total_price: 9000,
+        total_secondary_packaging_cost: 530,
+        secondary_packaging_mode: 'manual',
+        secondary_packaging_breakdown: {
+          mode: 'manual',
+          nbr_box: 50,
+          consumed_quantity: 150,
+          total_cost: 530,
+          components: [
+            { key: 'pkg_301', name: 'Carton 20kg', unit: 'pcs', qte: 50, unit_price: 8, total_cost: 400, is_custom: true, package_type_id: 301 },
+            { key: 'pkg_302', name: 'Polybag 1kg', unit: 'pcs', qte: 100, unit_price: 1.3, total_cost: 130, is_custom: true, package_type_id: 302 },
+            { key: 'scotch', name: 'scotch', unit: 'Rouleau', qte: 0, unit_price: 0, total_cost: 0, is_custom: false, package_type_id: null },
+          ],
+        },
+        detail_production_packages: [
+          { id: 1, package_type_id: 301, nbr_box: 50, multiplier: 1, consumed_quantity: 50 },
+          { id: 2, package_type_id: 302, nbr_box: 50, multiplier: 2, consumed_quantity: 100 },
+        ],
+        detail_productions: [],
+      },
+      {
+        // Production B: manual mode WITHOUT breakdown -> falls back cleanly to detail_production_packages
+        id: 7102,
+        date: '2026-09-13',
+        production_category_id: 10,
+        production_type: 'frozen',
+        total_weight: 600,
+        total_price: 5400,
+        total_secondary_packaging_cost: 240,
+        secondary_packaging_mode: 'manual',
+        secondary_packaging_breakdown: null,
+        detail_production_packages: [
+          { id: 3, package_type_id: 301, nbr_box: 30, multiplier: 1, consumed_quantity: 30, unit_price: 8, total_cost: 240 },
+          { id: 4, package_type_id: 303, nbr_box: 10, multiplier: 1, consumed_quantity: 10, unit_price: 0, total_cost: 0 },
+        ],
+        detail_productions: [],
+      },
+      {
+        // Production C: legacy automatic record with detail_productions.secondary_packaging_details
+        // and NO user-entered detail_production_packages -> MUST NOT be counted as Packaging Consumption!
+        id: 7103,
+        date: '2026-09-14',
+        production_category_id: 10,
+        production_type: 'frozen',
+        total_weight: 400,
+        total_price: 3600,
+        total_secondary_packaging_cost: 150,
+        secondary_packaging_mode: 'automatic',
+        secondary_packaging_breakdown: null,
+        detail_production_packages: [],
+        detail_productions: [
+          {
+            id: 71031,
+            warehouse_id: 1,
+            stockable_type: 'FishType',
+            stockable_id: 102,
+            weight: 400,
+            total_price: 3600,
+            nbr_box: 25,
+            secondary_packaging_cost: 150,
+            secondary_packaging_details: {
+              nbr_box: 25,
+              caisses_qte: 1,
+              caisses_price: 6,
+              cellophane_qte: 0,
+              cellophane_price: 0,
+              plastique_qte: 0,
+              plastique_price: 0,
+              strapex_qte: 0,
+              strapex_price: 0,
+              palletes_qte: 0,
+              palletes_price: 0,
+              scotch_qte: 0,
+              scotch_price: 0,
+            },
+          },
+        ],
+      },
+      {
+        // Production D: user-entered detail_production_packages WITH stale automatic breakdown
+        // -> MUST resolve to manual and aggregate from detail_production_packages, ignoring stale automatic breakdown!
+        id: 7104,
+        date: '2026-09-15',
+        production_category_id: 10,
+        production_type: 'frozen',
+        total_weight: 200,
+        total_price: 1800,
+        total_secondary_packaging_cost: 80,
+        secondary_packaging_mode: null,
+        secondary_packaging_breakdown: {
+          mode: 'automatic',
+          nbr_box: 99,
+          total_cost: 999,
+          components: [
+            { key: 'caisses', name: 'caisses', unit: 'U', qte: 99, unit_price: 10, total_cost: 990, is_custom: false, package_type_id: null },
+          ],
+        },
+        detail_production_packages: [
+          { id: 5, package_type_id: 301, nbr_box: 10, multiplier: 1, consumed_quantity: 10, unit_price: 8, total_cost: 80 },
+        ],
+        detail_productions: [],
+      },
+    ];
+
+    const res = filterWorkerFn({
+      ...pkgLookups,
+      items,
+      moduleType: 'production',
+      langCode: 'en',
+    });
+
+    const stats = res.secondaryPackagingStats;
+    expect(stats.manualCount).toBe(3); // 7101, 7102, 7104
+    expect(stats.autoCount).toBe(0);
+    expect(stats.noneCount).toBe(1); // 7103 legacy automatic ignored
+    expect(stats.totalBoxes).toBe(100); // 50 + (30 + 10) + 10
+    expect(stats.grandTotal).toBe(850); // 530 + 240 + 80
+
+    // ONLY user-entered non-zero components emitted; sorted by total_cost DESC, qte DESC!
+    // pkg_301: 720 (50+30+10=90), pkg_302: 130 (100), pkg_303: 0 cost / 10 qte — ZERO legacy 'caisses'!
+    expect(stats.components.map((c) => c.key)).toEqual(['pkg_301', 'pkg_302', 'pkg_303']);
+    expect(stats.components).toEqual([
+      { key: 'pkg_301', name: 'Carton 20kg', unit: 'pcs', qte: 90, total_cost: 720, unit_price: 8, is_custom: true, package_type_id: 301 },
+      { key: 'pkg_302', name: 'Polybag 1kg', unit: 'pcs', qte: 100, total_cost: 130, unit_price: 1.3, is_custom: true, package_type_id: 302 },
+      { key: 'pkg_303', name: 'Stretch Film', unit: 'pcs', qte: 10, total_cost: 0, unit_price: 0, is_custom: true, package_type_id: 303 },
+    ]);
+
+    // Verify Blob Worker zero-closure serialization stays clean after cleanup
+    const isolated = new Function(`return (${filterWorkerFn.toString()})`)();
+    const isoRes = isolated({
+      ...pkgLookups,
+      items,
+      moduleType: 'production',
+      langCode: 'en',
+    });
+    expect(isoRes.secondaryPackagingStats).toEqual(stats);
   });
 });

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\SecondaryPackagingService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Model;
@@ -9,6 +10,10 @@ use Illuminate\Database\Eloquent\Model;
 class Production extends Model
 {
     use HasFactory, SoftDeletes;
+
+    protected ?string $resolvedSecondaryPackagingMode = null;
+
+    protected ?array $resolvedSecondaryPackagingBreakdown = null;
 
     protected $fillable = [
         'date',
@@ -111,5 +116,37 @@ class Production extends Model
     public function qualityControls()
     {
         return $this->hasMany(QualityControl::class);
+    }
+
+    public function setResolvedSecondaryPackaging(string $mode, array $breakdown): self
+    {
+        $this->resolvedSecondaryPackagingMode = $mode;
+        $this->resolvedSecondaryPackagingBreakdown = $breakdown;
+        return $this;
+    }
+
+    public function clearResolvedSecondaryPackaging(): self
+    {
+        $this->resolvedSecondaryPackagingMode = null;
+        $this->resolvedSecondaryPackagingBreakdown = null;
+        return $this;
+    }
+
+    public function getSecondaryPackagingModeAttribute(): string
+    {
+        if ($this->resolvedSecondaryPackagingMode !== null) {
+            return $this->resolvedSecondaryPackagingMode;
+        }
+
+        return SecondaryPackagingService::resolveProductionMode($this);
+    }
+
+    public function getSecondaryPackagingBreakdownAttribute(): array
+    {
+        if ($this->resolvedSecondaryPackagingBreakdown !== null) {
+            return $this->resolvedSecondaryPackagingBreakdown;
+        }
+
+        return SecondaryPackagingService::buildProductionBreakdown($this);
     }
 }

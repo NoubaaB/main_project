@@ -1144,6 +1144,7 @@ export default {
               children: [
                 ['mdi-format-list-bulleted', t('production_list'), 'production_list', 'production.view', '#00897B'],
                 ['mdi-link-variant', t('charge_production_management'), 'charge_production_management', 'production.charge_management', '#26A69A'],
+                ['mdi-chart-box-outline', t('production_packaging_statistics'), 'production_packaging_statistics', 'production.view', '#00695C'],
               ]
             },
             {
@@ -1677,6 +1678,7 @@ export default {
         quality_control: this.lang === 'es' ? 'Control de Calidad' : this.lang === 'fr' ? 'Contrôle Qualité' : 'Quality Control',
         quality_control_list: this.lang === 'es' ? 'Lista de Control de Calidad' : this.lang === 'fr' ? 'Liste Contrôle Qualité' : 'Quality Control List',
         quality_management: this.lang === 'es' ? 'Gestión de Calidad' : this.lang === 'fr' ? 'Gestion de la Qualité' : 'Quality Management',
+        production_packaging_statistics: this.lang === 'es' ? 'Estadísticas de embalaje' : this.lang === 'fr' ? 'Statistiques d\'emballage' : 'Packaging Statistics',
       };
 
       if (this.$te && this.$te(key)) {
@@ -2040,6 +2042,8 @@ export default {
         if (routeName === 'list_shipping' && currentTab === 'add') return false;
         if (routeName === 'list_supplier_invoice' && currentTab === 'payment_orders') return false;
         if (routeName === 'supplier_payment_orders' && currentTab && currentTab !== 'payment_orders') return false;
+        if (routeName === 'production_list' && currentTab === 'packaging_statistics') return false;
+        if (routeName === 'production_packaging_statistics' && currentTab && currentTab !== 'packaging_statistics') return false;
         return true;
       }
       if (routeName === 'add_charge' && currentName === 'list_charge' && currentTab === 'add') return true;
@@ -2060,8 +2064,18 @@ export default {
       }
       if (routeName === 'list_charge' && (currentName === 'view_charge' || currentName === 'edit_charge')) return true;
       if (
+        routeName === 'production_packaging_statistics' &&
+        currentName === 'production_list' &&
+        currentTab === 'packaging_statistics'
+      ) {
+        return true;
+      }
+      if (
         routeName === 'production_list' &&
-        (currentName === 'view_production' || currentName === 'edit_production' || currentName === 'add_production')
+        (currentName === 'view_production' ||
+          currentName === 'edit_production' ||
+          currentName === 'add_production' ||
+          (currentName === 'production_packaging_statistics' && currentTab && currentTab !== 'packaging_statistics'))
       ) {
         return true;
       }
@@ -2087,6 +2101,12 @@ export default {
       }
       if (name === 'supplier_payment_orders' && tab && tab !== 'payment_orders') {
         return 'list_supplier_invoice';
+      }
+      if (name === 'production_list' && tab === 'packaging_statistics') {
+        return 'production_packaging_statistics';
+      }
+      if (name === 'production_packaging_statistics' && tab && tab !== 'packaging_statistics') {
+        return 'production_list';
       }
       if (name === 'view_charge' || name === 'edit_charge') return 'list_charge';
       if (name === 'view_production' || name === 'edit_production' || name === 'add_production') return 'production_list';

@@ -22,7 +22,7 @@
 | **Hero Header** | `background: linear-gradient(135deg, rgb(0, 105, 92) 0%, rgb(0, 137, 123) 40%, rgb(38, 166, 154) 100%)` |
 | **Button Color** | `#00897B` |
 | **Vuetify color prop** | `teal-darken-1` or `#00897B` |
-| **Applies to** | ProductionCategoryManagement, DetailProductionCategoryManagement, AddProduction, EditProduction, ListProduction |
+| **Applies to** | ProductionCategoryManagement, DetailProductionCategoryManagement, AddProduction, EditProduction, ListProduction, ProductionPackagingStatistics |
 
 ---
 

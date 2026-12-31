@@ -69,6 +69,7 @@ class DetailTotalsSummaryHelper
                 continue;
             }
 
+            $recordDetailSecCost = 0.0;
             foreach ($details as $dc) {
                 $detailCount++;
 
@@ -97,9 +98,30 @@ class DetailTotalsSummaryHelper
                 $totalPrice += $price;
 
                 if ($isProduction) {
-                    $totalSecondaryPackagingCost += self::toFloat(
+                    $recordDetailSecCost += self::toFloat(
                         self::getField($dc, 'secondary_packaging_cost')
                     );
+                }
+            }
+
+            if ($isProduction) {
+                $parentSecCost = self::toFloat(self::getField($record, 'total_secondary_packaging_cost'));
+                $isManualPkg = self::hasManualSecondaryPackaging($record);
+
+                if (!$isDetailFiltered) {
+                    if ($isManualPkg) {
+                        $totalSecondaryPackagingCost += $parentSecCost;
+                    } elseif ($recordDetailSecCost > 0.0) {
+                        $totalSecondaryPackagingCost += $recordDetailSecCost;
+                    } else {
+                        $totalSecondaryPackagingCost += $parentSecCost;
+                    }
+                } else {
+                    if ($isManualPkg && $recordDetailSecCost == 0.0) {
+                        $totalSecondaryPackagingCost += $parentSecCost;
+                    } else {
+                        $totalSecondaryPackagingCost += $recordDetailSecCost;
+                    }
                 }
             }
         }
@@ -114,6 +136,67 @@ class DetailTotalsSummaryHelper
             'total_boxes' => self::roundValue($totalBoxes),
             'is_detail_filtered' => $isDetailFiltered,
         ];
+    }
+
+    /**
+     * Convenience wrapper to summarize Production records (both automatic and manual secondary packaging).
+     *
+     * @param  iterable<int|string, mixed>  $records
+     * @return array{
+     *     record_count: int,
+     *     detail_count: int,
+     *     total_weight: float,
+     *     total_weight_invoice: float,
+     *     total_price: float,
+     *     total_secondary_packaging_cost: float,
+     *     total_boxes: float,
+     *     is_detail_filtered: bool,
+     * }
+     */
+    public static function summarizeProductions(iterable $records, bool $isDetailFiltered = false): array
+    {
+        return self::summarize($records, 'detail_productions', 'production', $isDetailFiltered);
+    }
+
+    /**
+     * Detect whether a Production record uses manual detail_production_packages without triggering N+1 queries.
+     */
+    private static function hasManualSecondaryPackaging(mixed $record): bool
+    {
+        $mode = self::getField($record, 'secondary_packaging_mode');
+        if (is_string($mode) && strtolower(trim($mode)) === 'manual') {
+            return true;
+        }
+
+        if ($record instanceof Model) {
+            foreach (['detailProductionPackages', 'detail_production_packages'] as $rel) {
+                if ($record->relationLoaded($rel)) {
+                    return !empty(self::iterableToArray($record->getRelation($rel)));
+                }
+            }
+
+            return false;
+        }
+
+        if (is_array($record)) {
+            foreach (['detail_production_packages', 'detailProductionPackages'] as $key) {
+                if (array_key_exists($key, $record) && !empty(self::iterableToArray($record[$key]))) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (is_object($record)) {
+            foreach (['detail_production_packages', 'detailProductionPackages'] as $prop) {
+                if ((isset($record->{$prop}) || property_exists($record, $prop)) && !empty(self::iterableToArray($record->{$prop}))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

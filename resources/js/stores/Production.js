@@ -37,14 +37,29 @@ function normalizePackageDetailItem(item = {}, existing = null) {
     };
 }
 
+function parseBreakdownObject(val) {
+    if (val && typeof val === 'object') return val;
+    if (typeof val === 'string' && val.trim() !== '') {
+        try {
+            const parsed = JSON.parse(val);
+            return parsed && typeof parsed === 'object' ? parsed : null;
+        } catch (e) {
+            return null;
+        }
+    }
+    return null;
+}
+
 export const useProduction = defineStore("production", {
     state: () => ({
         production: null,
         productions: [],
         plafondCheckResult: null,
+        estimated_packaging_cost: 0,
     }),
     actions: {
         add_production(categoryId) {
+            this.estimated_packaging_cost = 0;
             this.production = {
                 id: uuidv4(),
                 date: new Date().toISOString().substr(0, 10),
@@ -66,6 +81,9 @@ export const useProduction = defineStore("production", {
                 total_price: 0,
                 total_weight: 0,
                 total_packaging_consumed: 0,
+                total_secondary_packaging_cost: 0,
+                secondary_packaging_mode: 'none',
+                secondary_packaging_breakdown: null,
             };
             this._persistDraft();
         },
@@ -148,12 +166,59 @@ export const useProduction = defineStore("production", {
                 totalConsumed += consumed;
             });
             this.production.total_packaging_consumed = round2(totalConsumed);
+            if (this.production.package_details.length === 0) {
+                this.estimated_packaging_cost = 0;
+            }
+            this.production.secondary_packaging_mode = this.production.package_details.length > 0 ? 'manual' : 'none';
             this._persistDraft();
+        },
+        sync_secondary_packaging_mode() {
+            if (!this.production) return 'none';
+            const hasManual = Array.isArray(this.production.package_details) && this.production.package_details.length > 0;
+            const mode = hasManual ? 'manual' : 'none';
+            this.production.secondary_packaging_mode = mode;
+            return mode;
+        },
+        apply_server_secondary_packaging(serverProd) {
+            if (!this.production || !serverProd || typeof serverProd !== 'object') return;
+            const breakdown = parseBreakdownObject(serverProd.secondary_packaging_breakdown);
+            const hasManual = (
+                serverProd.secondary_packaging_mode === 'manual'
+                || breakdown?.mode === 'manual'
+                || (Array.isArray(this.production.package_details) && this.production.package_details.length > 0)
+            );
+            this.production.secondary_packaging_mode = hasManual ? 'manual' : 'none';
+            if (hasManual) {
+                if (serverProd.total_secondary_packaging_cost !== undefined && serverProd.total_secondary_packaging_cost !== null) {
+                    this.production.total_secondary_packaging_cost = round2(serverProd.total_secondary_packaging_cost);
+                } else if (breakdown && breakdown.total_cost != null) {
+                    this.production.total_secondary_packaging_cost = round2(breakdown.total_cost);
+                }
+                this.production.secondary_packaging_breakdown = breakdown && breakdown.mode !== 'automatic' ? breakdown : null;
+            } else {
+                this.production.total_secondary_packaging_cost = 0;
+                this.production.secondary_packaging_breakdown = null;
+            }
+            if (serverProd.total_packaging_consumed !== undefined && serverProd.total_packaging_consumed !== null) {
+                this.production.total_packaging_consumed = round2(serverProd.total_packaging_consumed);
+            }
+        },
+        set_estimated_packaging_cost(val) {
+            const num = Number(val);
+            this.estimated_packaging_cost = Number.isFinite(num) && num > 0 ? round2(num) : 0;
+        },
+        reset() {
+            this.production = null;
+            this.plafondCheckResult = null;
+            this.estimated_packaging_cost = 0;
+            this.clearDraft();
         },
         reset_package_details() {
             if (!this.production) return;
             this.production.package_details = [];
             this.production.total_packaging_consumed = 0;
+            this.estimated_packaging_cost = 0;
+            this.production.secondary_packaging_mode = 'none';
             this._persistDraft();
         },
         _persistDraft() {
@@ -174,6 +239,13 @@ export const useProduction = defineStore("production", {
                         if (data.production.total_packaging_consumed === undefined || data.production.total_packaging_consumed === null) {
                             data.production.total_packaging_consumed = 0;
                         }
+                        if (data.production.total_secondary_packaging_cost === undefined || data.production.total_secondary_packaging_cost === null) {
+                            data.production.total_secondary_packaging_cost = 0;
+                        }
+                        data.production.secondary_packaging_mode = data.production.package_details.length > 0 ? 'manual' : 'none';
+                        if (data.production.secondary_packaging_breakdown === undefined) {
+                            data.production.secondary_packaging_breakdown = null;
+                        }
                         this.production = data.production;
                     }
                 }
@@ -185,5 +257,7 @@ export const useProduction = defineStore("production", {
     },
     getters: {
         getProduction: state => state.production,
+        hasManualPackages: state => Array.isArray(state.production?.package_details) && state.production.package_details.length > 0,
+        getEstimatedPackagingCost: state => round2(state.estimated_packaging_cost),
     }
 });

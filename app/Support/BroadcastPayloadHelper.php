@@ -53,6 +53,7 @@ class BroadcastPayloadHelper
     private const DETAIL_COLLECTION_KEYS = [
         'detail_charges',
         'detail_productions',
+        'detail_production_packages',
         'detail_shippings',
         'detail_inventories',
         'detail_warehouse_transfers',
@@ -697,6 +698,8 @@ class BroadcastPayloadHelper
             'total_weight',
             'total_price',
             'total_secondary_packaging_cost',
+            'total_packaging_consumed',
+            'secondary_packaging_mode',
             'production_tracking_number',
             'reception_tracking_number',
             'supplier_invoice_id',

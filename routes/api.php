@@ -191,12 +191,13 @@ Route::middleware(["auth:sanctum"])->group(
         //  PRODUCTION ROUTES
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         Route::get("productions/analytics", [App\Http\Controllers\ProductionController::class, "analytics"])->middleware('check.permission:production.view');
+        Route::get("productions/packaging-statistics", [App\Http\Controllers\ProductionController::class, "packagingStatistics"])->middleware('check.permission:production.view');
         Route::get("productions", [App\Http\Controllers\ProductionController::class, "index"])->middleware('check.permission:production.view');
         Route::post("productions/recalculate-secondary-packaging", [App\Http\Controllers\ProductionController::class, "recalculateSecondaryPackaging"])->middleware('check.permission:production.edit');
         Route::post("productions/bulk-update", [App\Http\Controllers\ProductionController::class, "bulkUpdate"])->middleware('check.permission:production.edit');
-        Route::get("productions/{production}", [App\Http\Controllers\ProductionController::class, "show"])->middleware('check.permission:production.view');
+        Route::get("productions/{production}", [App\Http\Controllers\ProductionController::class, "show"])->whereNumber('production')->middleware('check.permission:production.view');
         Route::post("productions", [App\Http\Controllers\ProductionController::class, "store"])->middleware('check.permission:production.create');
-        Route::put("productions/{production}", [App\Http\Controllers\ProductionController::class, "update"])->middleware('check.permission:production.edit');
+        Route::put("productions/{production}", [App\Http\Controllers\ProductionController::class, "update"])->whereNumber('production')->middleware('check.permission:production.edit');
         Route::delete("productions", [App\Http\Controllers\ProductionController::class, "destroy"])->middleware('check.permission:production.delete');
         Route::post("productions/check-production-tracking-number", [App\Http\Controllers\ProductionController::class, "checkProductionTrackingNumberUniqueness"]);
         Route::post("productions/check-reception-tracking-number", [App\Http\Controllers\ProductionController::class, "checkReceptionTrackingNumberUniqueness"]);

@@ -83,9 +83,11 @@
         <v-card-text class="pa-4">
           <!-- Entry Form Grid -->
           <div class="entry-form-container pa-3 rounded-lg mb-3" style="background: rgba(var(--v-theme-on-surface), .02); border: 1px solid rgba(var(--v-theme-on-surface), .06);">
-            <div class="text-caption font-weight-bold text-prod mb-2 d-flex align-center ga-1">
-              <v-icon size="14">mdi-plus-circle-outline</v-icon>
-              <span>{{ $t("add_details") }}</span>
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+              <div class="text-caption font-weight-bold text-prod d-flex align-center ga-1">
+                <v-icon size="14">mdi-plus-circle-outline</v-icon>
+                <span>{{ $t("add_details") }}</span>
+              </div>
             </div>
 
             <v-row dense>
@@ -149,8 +151,8 @@
                 />
               </v-col>
 
-              <!-- Package Type (if allowed) -->
-              <v-col cols="12" sm="6" v-if="group.category.allow_package_type">
+              <!-- Package Type (if allowed or secondary packaging enabled) -->
+              <v-col cols="12" sm="6" v-if="showPackageTypeField(group.category)">
                 <v-autocomplete
                   v-model="entryForms[group.category.id].package_type_id"
                   :items="packageTypeOptions"
@@ -167,8 +169,8 @@
                 ></v-autocomplete>
               </v-col>
 
-              <!-- Nbr Boxes (if allowed) -->
-              <v-col cols="12" sm="6" v-if="group.category.allow_nbr_box">
+              <!-- Nbr Boxes (if allowed or secondary packaging enabled) -->
+              <v-col cols="12" sm="6" v-if="showNbrBoxField(group.category)">
                 <v-text-field
                   v-model.number="entryForms[group.category.id].nbr_box"
                   type="number"
@@ -180,7 +182,9 @@
                   class="text-prod"
                   hide-details
                   min="0"
-                  readonly
+                  step="any"
+                  :readonly="isNbrBoxAutoReadonly(group.category)"
+                  @keydown.enter.exact.prevent="onFormEnterKey(group.category)"
                 ></v-text-field>
               </v-col>
 
@@ -868,6 +872,21 @@ export default {
     },
   },
   methods: {
+    showPackageTypeField(cat) {
+      return Boolean(cat && (cat.allow_package_type || cat.allow_secondary_packaging));
+    },
+    showNbrBoxField(cat) {
+      return Boolean(cat && (cat.allow_nbr_box || cat.allow_secondary_packaging));
+    },
+    getSelectedPackageSize(cat) {
+      const f = this.entryForms[cat?.id];
+      if (!f || !f.package_type_id) return 0;
+      const pkg = (this.auth.package_type?.list || []).find(p => Number(p.id) === Number(f.package_type_id));
+      return Number(pkg?.size || 0);
+    },
+    isNbrBoxAutoReadonly(cat) {
+      return Boolean(cat?.allow_weight && this.getSelectedPackageSize(cat) > 0);
+    },
     isWhOutFlow(cat) {
       return Boolean(cat && cat.allow_warehouse && cat.warehouse_operation === 'stock_out' && cat.article_type !== 'text');
     },
@@ -1367,12 +1386,14 @@ export default {
       if (category.allow_weight && category.allow_unit_price) {
         f.total_price = Math.round(w * up * 100) / 100;
       }
-      if (category.allow_package_type && category.allow_nbr_box && f.package_type_id) {
-        const pkg = this.auth.package_type.list.find(p => p.id === f.package_type_id);
-        if (pkg && pkg.size > 0) {
-          f.nbr_box = Math.round((w / pkg.size) * 100) / 100;
+      const pkgEnabled = Boolean(category.allow_package_type || category.allow_secondary_packaging);
+      const boxEnabled = Boolean(category.allow_nbr_box || category.allow_secondary_packaging);
+      if (pkgEnabled && boxEnabled && f.package_type_id) {
+        const pkg = (this.auth.package_type?.list || []).find(p => Number(p.id) === Number(f.package_type_id));
+        if (pkg && Number(pkg.size) > 0) {
+          f.nbr_box = Math.round((w / Number(pkg.size)) * 100) / 100;
         }
-      } else {
+      } else if (!f.package_type_id) {
         f.nbr_box = null;
       }
     },

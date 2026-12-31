@@ -197,14 +197,21 @@
           </div>
           <v-row dense>
             <v-col cols="12" sm="6" v-for="toggle in toggleFields" :key="toggle.key">
-              <div class="ccm-toggle-card rounded-lg pa-2 border d-flex align-center justify-space-between cursor-pointer" :class="{ 'ccm-toggle-active': form[toggle.key] }" :style="{ '--toggle-color': form[toggle.key] ? toggle.activeColor : 'transparent' }" @click="form[toggle.key] = !form[toggle.key]">
+              <div class="ccm-toggle-card rounded-lg pa-2 border d-flex align-center justify-space-between cursor-pointer" :class="{ 'ccm-toggle-active': form[toggle.key] }" :style="{ '--toggle-color': form[toggle.key] ? toggle.activeColor : 'transparent' }" @click="toggleField(toggle.key)">
                 <div class="d-flex align-center ga-2">
                   <div class="ccm-toggle-icon-wrap" :style="{ background: form[toggle.key] ? toggle.activeColor + '1A' : 'rgba(var(--v-border-color), .06)' }">
                     <v-icon :color="form[toggle.key] ? toggle.activeColor : 'grey'" size="20">{{ toggle.icon }}</v-icon>
                   </div>
                   <div class="text-caption font-weight-medium">{{ $t(toggle.label) }}</div>
                 </div>
-                <v-switch v-model="form[toggle.key]" :color="toggle.activeColor" inset density="compact" hide-details @click.stop></v-switch>
+                <v-switch
+                  v-model="form[toggle.key]"
+                  :color="toggle.activeColor"
+                  inset
+                  density="compact"
+                  hide-details
+                  @click.stop
+                ></v-switch>
               </div>
             </v-col>
           </v-row>
@@ -288,7 +295,7 @@ export default {
       items: [], loading: false, selectedCategoryId: null,
       dialog: false, editing: null, form: this.emptyForm(), saving: false,
       confirmDeleteDialog: false, deleteTarget: null, deleting: false,
-      booleanKeys: ['allow_weight','allow_unit_price','allow_price','allow_package_type','allow_nbr_box','allow_warehouse','allow_detail_truck_id','include_in_invoice','allow_secondary_packaging'],
+      booleanKeys: ['allow_weight','allow_unit_price','allow_price','allow_package_type','allow_nbr_box','allow_warehouse','allow_detail_truck_id','include_in_invoice'],
       toggleFields: [
         { key: 'allow_weight', label: 'allow_weight', icon: 'mdi-weight-kilogram', activeColor: '#2196F3' },
         { key: 'allow_unit_price', label: 'allow_unit_price', icon: 'mdi-cash', activeColor: '#4CAF50' },
@@ -298,7 +305,6 @@ export default {
         { key: 'allow_warehouse', label: 'allow_warehouse', icon: 'mdi-warehouse', activeColor: '#009688' },
         { key: 'allow_detail_truck_id', label: 'allow_detail_truck_id', icon: 'mdi-truck', activeColor: '#795548' },
         { key: 'include_in_invoice', label: 'include_in_invoice', icon: 'mdi-file-document-check-outline', activeColor: '#FF5722' },
-        { key: 'allow_secondary_packaging', label: 'allow_secondary_packaging', icon: 'mdi-layers-outline', activeColor: '#00897B' },
       ],
       summarySnackbar: { show: false, title: '', detail: '', color: 'success' },
       snackbarProgress: 100,
@@ -397,7 +403,10 @@ export default {
         }
       }, interval);
     },
-    emptyForm() { return { name_fr:'',name_en:'',name_es:'',description:'',article_type:'text',fish_type_filter:'all',allow_weight:false,allow_unit_price:false,allow_price:false,allow_package_type:false,allow_nbr_box:false,allow_warehouse:false,warehouse_operation:null,allowed_stock_regimes:[],allow_detail_truck_id:false,include_in_invoice:true,allow_secondary_packaging:false,production_category_id:null }; },
+    emptyForm() { return { name_fr:'',name_en:'',name_es:'',description:'',article_type:'text',fish_type_filter:'all',allow_weight:false,allow_unit_price:false,allow_price:false,allow_package_type:false,allow_nbr_box:false,allow_warehouse:false,warehouse_operation:null,allowed_stock_regimes:[],allow_detail_truck_id:false,include_in_invoice:true,production_category_id:null }; },
+    toggleField(key) {
+      this.form[key] = !this.form[key];
+    },
     getAllowedStockRegimeChips(item) {
       if (!item?.allow_warehouse) return [];
       return normalizeAllowedStockRegimes(item.allowed_stock_regimes)
@@ -450,11 +459,13 @@ export default {
     openDialog(item) {
       this.editing = item;
       if (item) {
-        this.form = {
-          ...this.emptyForm(),
-          ...item,
-          allowed_stock_regimes: normalizeAllowedStockRegimes(item.allowed_stock_regimes),
-        };
+        const defaults = this.emptyForm();
+        const form = {};
+        for (const key of Object.keys(defaults)) {
+          form[key] = item[key] !== undefined ? item[key] : defaults[key];
+        }
+        form.allowed_stock_regimes = normalizeAllowedStockRegimes(item.allowed_stock_regimes);
+        this.form = form;
       } else {
         this.form = this.emptyForm();
         this.form.production_category_id = this.selectedCategoryId;
@@ -486,7 +497,16 @@ export default {
           }
           mitt.emit('model-changed', { model: 'DetailProductionCategory', ...payload, _local: true });
         }
-        this.triggerSummarySnackbar(this.$t(wasEdit ? 'detail_category_updated' : 'detail_category_created'), displayName, 'success');
+        const recalcCount = Number(res.data?.recalculation?.productions_count || 0);
+        const detailParts = [displayName].filter(Boolean);
+        if (recalcCount > 0) {
+          detailParts.push(`${recalcCount} ${this.$t('productions_updated')}`);
+        }
+        this.triggerSummarySnackbar(
+          this.$t(wasEdit ? 'detail_category_updated' : 'detail_category_created'),
+          detailParts.join(' • '),
+          'success'
+        );
         this.dialog = false;
       } catch (e) {
         console.error(e);

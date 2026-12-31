@@ -529,6 +529,8 @@ const CHART_DATA_MODELS = new Set([
   'DetailCharge',
   'Production',
   'DetailProduction',
+  'DetailProductionPackage',
+  'PackageSecondaryConfig',
   'Shipping',
   'DetailShipping',
   'Inventory',

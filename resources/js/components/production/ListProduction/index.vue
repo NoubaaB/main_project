@@ -41,7 +41,7 @@
   <div class="d-flex align-center justify-space-between mx-4 mt-3">
     <SegmentedPillToggle
       v-model="activeTab"
-      :items="productionTabs.map(t => ({ value: t.value, label: $t(t.label), icon: t.icon }))"
+      :items="productionTabs"
       color="#00897B"
     />
   </div>
@@ -283,80 +283,87 @@
 
           <v-divider v-if="statsActiveTab === 'all'" class="my-2"></v-divider>
 
-          <!-- SECTION: SECONDARY PACKAGING -->
+          <!-- SECTION: PACKAGING CONSUMPTION -->
           <div v-if="statsActiveTab === 'all' || statsActiveTab === 'packaging'" class="lp-stats-section-packaging">
             <div class="lp-stat-item pa-2 rounded-lg" style="background: rgba(84, 110, 122, 0.05); border: 1px solid rgba(84, 110, 122, 0.15)">
               <div class="d-flex align-center justify-space-between mb-1 ga-2">
                 <div class="d-flex align-center ga-1 min-width-0 mr-1">
-                  <v-icon size="14" color="#546E7A" class="flex-shrink-0">mdi-layers-outline</v-icon>
-                  <span class="text-caption font-weight-bold" :style="{ color: main?.is_dark ? '#B0BEC5' : '#37474F' }">{{ $t('secondary_packaging_config') }}</span>
+                  <v-icon size="14" color="#546E7A" class="flex-shrink-0">mdi-package-variant-closed</v-icon>
+                  <span class="text-caption font-weight-bold text-truncate" :style="{ color: main?.is_dark ? '#B0BEC5' : '#37474F' }">{{ $t('packaging_consumption') }}</span>
                 </div>
                 <v-chip
                   size="x-small"
                   color="#546E7A"
                   variant="elevated"
-                  class="font-weight-bold px-3 flex-shrink-0 text-center"
-                  style="min-width: 110px; height: 22px; justify-content: center; font-size: 10.5px;"
+                  class="font-weight-bold px-2 flex-shrink-0 text-center text-white"
+                  style="min-width: 96px; height: 22px; justify-content: center; font-size: 10.5px;"
                 >
-                  {{ main.formatDisplayNumber(secondaryPackagingStats.total_cost) }} {{ main.currency }}
+                  {{ main.formatDisplayNumber(secondaryPackagingStats?.total_cost || 0) }} {{ main.currency }}
                 </v-chip>
               </div>
 
-              <!-- Segmented Pill Toggle: Price | Measure | Both -->
-              <div class="my-1-5">
-                <SegmentedPillToggle
-                  :model-value="secPackDisplayMode"
-                  @update:model-value="setSecPackMode"
-                  :items="secPackModeItems"
-                  color="#546E7A"
-                  size="x-small"
-                  block
-                />
-              </div>
+              <template v-if="packagingConsumptionItems.length > 0">
+                <!-- Segmented Pill Toggle: Price | Measure | Both -->
+                <div class="my-1-5">
+                  <SegmentedPillToggle
+                    :model-value="secPackDisplayMode"
+                    @update:model-value="setSecPackMode"
+                    :items="secPackModeItems"
+                    color="#546E7A"
+                    size="x-small"
+                    block
+                  />
+                </div>
 
-              <div class="d-flex flex-column ga-1 mt-1">
-                <div
-                  v-for="comp in secondaryPackagingStats.items"
-                  :key="comp.key"
-                  class="d-flex align-center justify-space-between px-2 py-1 rounded"
-                  :style="{ background: comp.qte > 0 ? 'rgba(84, 110, 122, 0.08)' : 'transparent', opacity: comp.qte > 0 ? 1 : 0.5 }"
-                >
-                  <div class="d-flex align-center ga-1-5 min-width-0 mr-1">
-                    <v-icon size="14" :color="comp.qte > 0 ? '#546E7A' : 'grey'" class="flex-shrink-0">
-                      {{ getPackagingIcon(comp.key) }}
-                    </v-icon>
-                    <span class="text-caption font-weight-medium text-truncate" :title="comp.label">
-                      {{ comp.label }}
-                      <span v-if="comp.unit && secPackDisplayMode === 'price'" class="text-grey text-caption font-weight-bold" style="opacity: 0.8">({{ comp.unit }})</span>
-                    </span>
-                  </div>
+                <div class="d-flex flex-column ga-1 mt-1">
+                  <div
+                    v-for="comp in packagingConsumptionItems"
+                    :key="comp.key"
+                    class="d-flex align-center justify-space-between px-2 py-1 rounded"
+                    style="background: rgba(84, 110, 122, 0.08);"
+                  >
+                    <div class="d-flex align-center ga-1-5 min-width-0 mr-1">
+                      <v-icon size="14" color="#546E7A" class="flex-shrink-0">
+                        {{ getPackagingIcon(comp.key) }}
+                      </v-icon>
+                      <span class="text-caption font-weight-medium text-truncate" :title="comp.label">
+                        {{ comp.label }}
+                        <span v-if="comp.unit && secPackDisplayMode === 'price'" class="text-grey text-caption font-weight-bold" style="opacity: 0.8">({{ comp.unit }})</span>
+                      </span>
+                    </div>
 
-                  <!-- Mode: Price only -->
-                  <div v-if="secPackDisplayMode === 'price'" class="d-flex align-center text-caption">
-                    <b class="text-blue-grey-darken-3 font-weight-bold">
-                      {{ main.formatDisplayNumber(comp.total_cost) }} {{ main.currency }}
-                    </b>
-                  </div>
+                    <!-- Mode: Price only -->
+                    <div v-if="secPackDisplayMode === 'price'" class="d-flex align-center text-caption">
+                      <b class="lp-secpkg-val font-weight-bold">
+                        {{ main.formatDisplayNumber(comp.total_cost) }} {{ main.currency }}
+                      </b>
+                    </div>
 
-                  <!-- Mode: Measure only -->
-                  <div v-else-if="secPackDisplayMode === 'measure' || secPackDisplayMode === 'mesure'" class="d-flex align-center text-caption">
-                    <b v-if="comp.qte > 0" class="text-blue-grey-darken-3 font-weight-bold">
-                      {{ main.formatDisplayNumber(comp.qte) }} {{ comp.unit || '' }}
-                    </b>
-                    <span v-else class="text-grey">-</span>
-                  </div>
+                    <!-- Mode: Measure only -->
+                    <div v-else-if="secPackDisplayMode === 'measure' || secPackDisplayMode === 'mesure'" class="d-flex align-center text-caption">
+                      <b v-if="comp.qte > 0" class="lp-secpkg-val font-weight-bold">
+                        {{ main.formatDisplayNumber(comp.qte) }} {{ comp.unit || '' }}
+                      </b>
+                      <span v-else class="text-grey">-</span>
+                    </div>
 
-                  <!-- Mode: Both (Price & Measure) -->
-                  <div v-else class="d-flex align-center ga-2 text-caption">
-                    <span v-if="comp.qte > 0" class="text-medium-emphasis">
-                      <b>{{ main.formatDisplayNumber(comp.qte) }}</b> {{ comp.unit || '' }}
-                    </span>
-                    <span v-else class="text-grey">-</span>
-                    <b class="text-blue-grey-darken-3 font-weight-bold">
-                      {{ main.formatDisplayNumber(comp.total_cost) }} {{ main.currency }}
-                    </b>
+                    <!-- Mode: Both (Price & Measure) -->
+                    <div v-else class="d-flex align-center ga-2 text-caption">
+                      <span v-if="comp.qte > 0" class="text-medium-emphasis">
+                        <b>{{ main.formatDisplayNumber(comp.qte) }}</b> {{ comp.unit || '' }}
+                      </span>
+                      <span v-else class="text-grey">-</span>
+                      <b class="lp-secpkg-val font-weight-bold">
+                        {{ main.formatDisplayNumber(comp.total_cost) }} {{ main.currency }}
+                      </b>
+                    </div>
                   </div>
                 </div>
+              </template>
+
+              <div v-else class="text-center py-3 px-2 text-caption text-medium-emphasis">
+                <v-icon size="20" color="#546E7A" class="mb-1" style="opacity: 0.45;">mdi-package-variant-closed</v-icon>
+                <div>{{ $t('pkg_no_packaging_consumed') }}</div>
               </div>
             </div>
           </div>
@@ -1713,7 +1720,29 @@
                   </template>
                 </template>
                 <template v-else-if="h.key==='date'">{{ main.formateDate(item.date) }}</template>
-                <template v-else-if="h.key==='production_category_id'"><v-chip size="small" color="#00897B" variant="tonal">{{ catName(item.production_category_id) }}</v-chip></template>
+                <template v-else-if="h.key==='production_category_id'">
+                  <div class="d-inline-flex align-center justify-center ga-1 lp-cat-cell-wrap">
+                    <v-chip size="small" color="#00897B" variant="tonal" class="lp-cat-chip">{{ catName(item.production_category_id) }}</v-chip>
+                    <v-tooltip v-if="item.detail_production_packages && item.detail_production_packages.length > 0" location="top">
+                      <template #activator="{ props: pkgTipProps }">
+                        <span
+                          v-bind="pkgTipProps"
+                          class="lp-row-pkg-badge fnm-currency-num"
+                          @click.stop="toggleExpand(item.id)"
+                        >
+                          <v-icon size="11">mdi-package-variant-closed</v-icon>
+                          <span>{{ item.detail_production_packages.length }}</span>
+                        </span>
+                      </template>
+                      <div class="text-caption">
+                        <div class="font-weight-bold mb-1">{{ $t('detail_package_section_title') }} ({{ item.detail_production_packages.length }})</div>
+                        <div>{{ $t('total_packaging_boxes') }}: {{ main.formatDisplayNumber(getItemTotalPackagingBoxes(item)) }}</div>
+                        <div>{{ $t('total_packaging_consumed') }}: {{ main.formatDisplayNumber(getItemTotalPackagingConsumed(item)) }} {{ $t('packaging_units_unit') }}</div>
+                        <div v-if="getItemTotalPackagingCost(item) > 0">{{ $t('pkg_stats_total_cost') }}: {{ main.formatDisplayNumber(getItemTotalPackagingCost(item)) }} {{ currentCurrency }}</div>
+                      </div>
+                    </v-tooltip>
+                  </div>
+                </template>
                 <template v-else-if="h.key==='production_type'"><v-chip v-if="item.production_type" size="x-small" :color="productionTypeColor(item.production_type)" variant="tonal">{{ $t(item.production_type) }}</v-chip><span v-else class="text-grey">-</span></template>
                 <template v-else-if="h.key==='_tracking'"><div class="d-flex flex-wrap ga-1 justify-center"><v-chip v-for="tn in (item.production_tracking_number||[])" :key="tn" size="x-small" color="deep-purple" variant="tonal">{{ tn }}</v-chip><span v-if="!(item.production_tracking_number||[]).length" class="text-grey">-</span></div></template>
                 <template v-else-if="h.key==='_charge'"><v-chip v-if="item.charge" size="x-small" color="#00897B" variant="tonal" @click="$router.push({name:'view_charge',params:{id:item.charge.id}})"><v-icon size="12" class="mr-1">mdi-link</v-icon>{{ item._charge }}</v-chip><span v-else class="text-grey">-</span></template>
@@ -1933,7 +1962,7 @@
                       <v-chip
                         v-if="meta.stats.secondaryPackagingCost > 0"
                         size="x-small"
-                        color="blue-grey"
+                        color="#546E7A"
                         variant="tonal"
                         rounded="pill"
                         class="font-weight-bold"
@@ -1946,7 +1975,7 @@
                 </template>
                 <div v-for="(grp,gi) in groupDetails(item)" :key="gi" class="lp-detail-group mb-2">
                   <div class="lp-detail-group-header"><v-icon size="16" color="#00897B" class="mr-1">mdi-tag</v-icon><b>{{ grp.category?grp.category[`name_${currentLang}`]||grp.category.name:'-' }}</b></div>
-                  <table class="lp-detail-table"><thead><tr><th>{{ $t('classification') }}</th><th>{{ $t('product') }}</th><th>{{ $t('product_family') }}</th><th>{{ $t('fish_process_type') }}</th><th>{{ $t('warehouse') }}</th><th>{{ $t('total_weight') }}</th><th>{{ $t('unit_price') }}</th><th>{{ $t('total_price') }}</th><th>{{ $t('secondary_packaging_cost') }}</th><th>{{ $t('package_type') }}</th><th>{{ $t('total_package_count') }}</th></tr></thead>
+                  <table class="lp-detail-table"><thead><tr><th>{{ $t('classification') }}</th><th>{{ $t('product') }}</th><th>{{ $t('product_family') }}</th><th>{{ $t('fish_process_type') }}</th><th>{{ $t('warehouse') }}</th><th>{{ $t('total_weight') }}</th><th>{{ $t('unit_price') }}</th><th>{{ $t('total_price') }}</th><th>{{ $t('package_type') }}</th><th>{{ $t('total_package_count') }}</th></tr></thead>
                   <tbody><tr v-for="(dc, dcIdx) in grp.items" :key="dc.id ?? dcIdx">
                     <td><v-chip size="x-small" color="#00897B" variant="tonal">{{ dc.stockable_type||$t('text') }}</v-chip></td>
                     <td class="font-weight-bold">{{ articleName(dc) }}</td><td>{{ articleFamily(dc) }}</td>
@@ -1965,49 +1994,60 @@
                     </td>
                     <td><span v-if="dc.warehouse">{{ dc.warehouse[`name_${currentLang}`]||dc.warehouse.name }}</span><span v-else>{{ $t('non_stockable') }}</span></td>
                     <td>{{ main.formatDisplayNumber(dc.weight) }}</td><td>{{ main.formatDisplayNumber(dc.unit_price) }}</td><td>{{ main.formatDisplayNumber(dc.total_price) }}</td>
-                    <td><span v-if="dc.secondary_packaging_cost > 0" class="font-weight-bold text-blue-grey">{{ main.formatDisplayNumber(dc.secondary_packaging_cost) }} {{ currentCurrency }}</span><span v-else class="text-grey">-</span></td>
                     <td>{{ dc.package_type?dc.package_type.name:'N/A' }}</td><td>{{ dc.nbr_box||'-' }}</td>
                   </tr></tbody>
-                  <tfoot><tr class="lp-detail-foot"><td colspan="5" class="text-right font-weight-bold">{{ $t('total') }}:</td><td class="font-weight-bold">{{ main.formatDisplayNumber(grp.totalW) }}</td><td></td><td class="font-weight-bold">{{ main.formatDisplayNumber(grp.totalP) }}</td><td class="font-weight-bold"><span v-if="grp.totalSecPack > 0" class="text-blue-grey">{{ main.formatDisplayNumber(grp.totalSecPack) }} {{ currentCurrency }}</span></td><td colspan="2"></td></tr></tfoot>
+                  <tfoot><tr class="lp-detail-foot"><td colspan="5" class="text-right font-weight-bold">{{ $t('total') }}:</td><td class="font-weight-bold">{{ main.formatDisplayNumber(grp.totalW) }}</td><td></td><td class="font-weight-bold">{{ main.formatDisplayNumber(grp.totalP) }}</td><td colspan="2"></td></tr></tfoot>
                   </table>
                 </div>
 
-                <!-- Feature A: Packaging Consumption Summary Block -->
+                <!-- Feature A: Packaging Consumption Summary Block (always visible when detail_production_packages exist) -->
                 <div v-if="item.detail_production_packages && item.detail_production_packages.length > 0" class="lp-detail-group lp-pkg-group mt-2">
                   <div class="lp-detail-group-header lp-pkg-group-header d-flex align-center justify-space-between flex-wrap ga-2">
-                    <div class="d-flex align-center ga-1">
+                    <div class="d-flex align-center ga-1 flex-wrap">
                       <v-icon size="16" color="#00897B" class="mr-1">mdi-package-variant-closed</v-icon>
                       <b>{{ $t('detail_package_section_title') }}</b>
-                      <v-chip size="x-small" color="#00897B" variant="tonal" class="ml-1 font-weight-bold">
+                      <v-chip size="x-small" color="#00897B" variant="tonal" class="ml-1 font-weight-bold fnm-currency-num">
                         {{ item.detail_production_packages.length }}
                       </v-chip>
                     </div>
                     <div class="d-flex align-center ga-2 flex-wrap">
-                      <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
-                        <v-icon start size="12">mdi-package-variant</v-icon>
+                      <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold fnm-currency-num">
+                        <v-icon start size="12">mdi-cube-outline</v-icon>
                         {{ $t('total_packaging_boxes') }}: {{ main.formatDisplayNumber(getItemTotalPackagingBoxes(item)) }}
                       </v-chip>
-                      <v-chip size="x-small" color="#00897B" variant="flat" class="text-white font-weight-bold">
-                        <v-icon start size="12">mdi-calculator-variant-outline</v-icon>
+                      <v-chip size="x-small" color="#00897B" variant="flat" class="text-white font-weight-bold fnm-currency-num">
+                        <v-icon start size="12">mdi-package-variant</v-icon>
                         {{ $t('total_packaging_consumed') }}: {{ main.formatDisplayNumber(getItemTotalPackagingConsumed(item)) }} {{ $t('packaging_units_unit') }}
+                      </v-chip>
+                      <v-chip
+                        v-if="getItemTotalPackagingCost(item) > 0"
+                        size="x-small"
+                        color="#546E7A"
+                        variant="tonal"
+                        class="font-weight-bold fnm-currency-num"
+                      >
+                        <v-icon start size="12">mdi-cash</v-icon>
+                        {{ $t('pkg_stats_total_cost') }}: {{ main.formatDisplayNumber(getItemTotalPackagingCost(item)) }} {{ currentCurrency }}
                       </v-chip>
                     </div>
                   </div>
-                  <table class="lp-detail-table">
+                  <table class="lp-detail-table lp-pkg-detail-table">
                     <thead>
                       <tr>
-                        <th>{{ $t('packaging_article') }}</th>
+                        <th class="text-left">{{ $t('packaging_article') }}</th>
                         <th>{{ $t('nbr_box') }}</th>
                         <th>{{ $t('units_per_box') }}</th>
                         <th>{{ $t('packaging_consumed') }}</th>
+                        <th>{{ $t('pkg_unit_price') }}</th>
+                        <th>{{ $t('total_cost') }}</th>
                         <th>{{ $t('warehouse') }}</th>
-                        <th>{{ $t('notes') }}</th>
+                        <th class="text-left">{{ $t('notes') }}</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr v-for="(pkg, pkgIdx) in item.detail_production_packages" :key="pkg.id ?? ('pkg-' + pkgIdx)">
-                        <td class="font-weight-bold">
-                          <div class="d-inline-flex align-center justify-center flex-wrap ga-1">
+                        <td class="text-left font-weight-bold">
+                          <div class="d-inline-flex align-center flex-wrap ga-1">
                             <span>{{ resolvePackageRowName(pkg) }}</span>
                             <v-chip
                               v-if="resolvePackageRowMeta(pkg)?.type_emballage"
@@ -2026,28 +2066,62 @@
                             </span>
                           </div>
                         </td>
-                        <td>{{ main.formatDisplayNumber(pkg.nbr_box || 0) }}</td>
-                        <td>&times; {{ main.formatDisplayNumber(pkg.multiplier != null ? pkg.multiplier : 1) }}</td>
-                        <td class="font-weight-bold" style="color: #00897B">
+                        <td class="fnm-currency-num">{{ main.formatDisplayNumber(pkg.nbr_box || 0) }}</td>
+                        <td class="fnm-currency-num">&times; {{ formatMultiplier(pkg.multiplier != null ? pkg.multiplier : 1) }}</td>
+                        <td class="font-weight-bold fnm-currency-num lp-pkg-accent">
                           {{ main.formatDisplayNumber(getPkgConsumedQty(pkg)) }} {{ $t('packaging_units_unit') }}
                         </td>
-                        <td>
-                          <span v-if="resolvePackageWarehouseName(pkg)">{{ resolvePackageWarehouseName(pkg) }}</span>
-                          <span v-else class="text-grey">-</span>
+                        <td class="fnm-currency-num">
+                          <span v-if="getPkgRowUnitPrice(item, pkg) > 0" class="font-weight-medium">
+                            {{ main.formatDisplayNumber(getPkgRowUnitPrice(item, pkg)) }} {{ currentCurrency }}
+                          </span>
+                          <span v-else class="text-medium-emphasis">-</span>
+                        </td>
+                        <td class="fnm-currency-num">
+                          <v-chip
+                            v-if="getPkgRowTotalCost(item, pkg) > 0"
+                            size="x-small"
+                            color="#546E7A"
+                            variant="tonal"
+                            class="font-weight-bold fnm-currency-num"
+                          >
+                            {{ main.formatDisplayNumber(getPkgRowTotalCost(item, pkg)) }} {{ currentCurrency }}
+                          </v-chip>
+                          <span v-else class="text-medium-emphasis">-</span>
                         </td>
                         <td>
-                          <span v-if="pkg.notes">{{ pkg.notes }}</span>
-                          <span v-else class="text-grey">-</span>
+                          <v-chip
+                            v-if="resolvePackageWarehouseName(pkg)"
+                            size="x-small"
+                            color="#a21ee5"
+                            variant="tonal"
+                            class="font-weight-medium"
+                          >
+                            <v-icon start size="11">mdi-warehouse</v-icon>
+                            {{ resolvePackageWarehouseName(pkg) }}
+                          </v-chip>
+                          <span v-else class="text-medium-emphasis">-</span>
+                        </td>
+                        <td class="text-left">
+                          <span v-if="pkg.notes" class="text-caption text-medium-emphasis">{{ pkg.notes }}</span>
+                          <span v-else class="text-medium-emphasis">-</span>
                         </td>
                       </tr>
                     </tbody>
                     <tfoot>
                       <tr class="lp-detail-foot">
                         <td class="text-right font-weight-bold">{{ $t('total') }}:</td>
-                        <td class="font-weight-bold">{{ main.formatDisplayNumber(getItemTotalPackagingBoxes(item)) }}</td>
+                        <td class="font-weight-bold fnm-currency-num">{{ main.formatDisplayNumber(getItemTotalPackagingBoxes(item)) }}</td>
                         <td></td>
-                        <td class="font-weight-bold" style="color: #00897B">
+                        <td class="font-weight-bold fnm-currency-num lp-pkg-accent">
                           {{ main.formatDisplayNumber(getItemTotalPackagingConsumed(item)) }} {{ $t('packaging_units_unit') }}
+                        </td>
+                        <td></td>
+                        <td class="font-weight-bold fnm-currency-num lp-secpkg-val">
+                          <template v-if="getItemTotalPackagingCost(item) > 0">
+                            {{ main.formatDisplayNumber(getItemTotalPackagingCost(item)) }} {{ currentCurrency }}
+                          </template>
+                          <span v-else class="text-medium-emphasis">-</span>
                         </td>
                         <td colspan="2"></td>
                       </tr>
@@ -2139,6 +2213,10 @@
   <!-- TAB: Add Production -->
   <v-card-text v-if="activeTab === 1" class="pa-0">
     <AddProduction />
+  </v-card-text>
+  <!-- TAB: Packaging Statistics -->
+  <v-card-text v-if="hasMountedPkgStats" v-show="activeTab === 2" class="pa-4">
+    <ProductionPackagingStatistics />
   </v-card-text>
   <v-dialog v-model="deleteDialog" max-width="450"><v-card class="rounded-xl"><v-card-title class="pa-5 pb-2 d-flex align-center"><v-icon color="error" class="mr-2">mdi-alert-circle-outline</v-icon>{{ $t('confirm_delete') }}</v-card-title><v-card-text class="pa-5 pt-2">{{ deleteBulk?$t('confirm_bulk_delete_message',{count:selected.length}):$t('confirm_delete_production_message') }}</v-card-text><v-card-actions class="pa-5 pt-0"><v-spacer></v-spacer><v-btn color="red-lighten-1" @click="deleteDialog=false" variant="text" rounded>{{ $t('cancel') }}</v-btn><v-btn color="error" variant="flat" rounded @click="execDelete" :loading="deleting">{{ $t('delete') }}</v-btn></v-card-actions></v-card></v-dialog>
 </v-card>
@@ -2239,6 +2317,7 @@
 </v-snackbar>
 </template>
 <script>
+import { defineAsyncComponent } from 'vue';
 import script from './script.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
@@ -2255,26 +2334,57 @@ import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import { useAuth } from '@/stores/Auth';
 import { QC_ACCENT } from '@/utils/qcEvaluation';
 
+const ProductionPackagingStatistics = defineAsyncComponent(
+  () => import('../ProductionPackagingStatistics/index.vue')
+);
+
+const PRODUCTION_ROUTES = ['production_list', 'production_packaging_statistics'];
+
 const productionTabMixin = createSegmentedTabMixin({
-  routeNames: 'production_list',
+  routeNames: PRODUCTION_ROUTES,
   prop: 'activeTab',
   defaultTab: 0,
-  toQuery: (val) => (val === 1 ? 'add' : null),
-  fromQuery: (q) => (q === 'add' ? 1 : 0),
-  isAllowed: (val) => (val === 1 ? useAuth().hasPermission('production.create') : true),
+  toQuery: (val) => (val === 1 ? 'add' : (val === 2 ? 'packaging_statistics' : null)),
+  fromQuery: (q, vm) => {
+    if (q === 'packaging_statistics') return 2;
+    if (q === 'add') return 1;
+    if (q === 'list') return 0;
+    if (vm?.$route?.name === 'production_packaging_statistics') return 2;
+    return 0;
+  },
+  isAllowed: (val) => {
+    const auth = useAuth();
+    if (val === 1) return auth.hasPermission('production.create');
+    if (val === 2) return auth.hasPermission('production.view');
+    return true;
+  },
+  targetRouteName: (val, vm, currentRoute) => {
+    if (val === 2) return 'production_packaging_statistics';
+    if (currentRoute?.name === 'production_packaging_statistics') return 'production_list';
+    return currentRoute?.name || 'production_list';
+  },
   onTabSynced: (val, vm) => {
-    if (val === 0) vm.$nextTick(() => window.dispatchEvent(new Event('resize')));
+    if (val === 2) {
+      vm.hasMountedPkgStats = true;
+    }
+    if (val === 0 || val === 2) {
+      vm.$nextTick(() => window.dispatchEvent(new Event('resize')));
+    }
   },
 });
 
 export default {
   ...script,
   mixins: [virtualTableMixin, tableConfigMixin, productionTabMixin],
-  components:{...script.components,AddProduction,QualityControlDialog,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,PaymentOrderDialog,BulkUpdateDialog},
+  components:{...script.components,AddProduction,ProductionPackagingStatistics,QualityControlDialog,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,PaymentOrderDialog,BulkUpdateDialog},
   data(){
     return {
       ...script.data.call(this),
       activeTab: 0,
+      hasMountedPkgStats: Boolean(
+        this.$route?.name === 'production_packaging_statistics' ||
+        this.$route?.query?.tab === 'packaging_statistics'
+      ),
       statsActiveTab: (typeof localStorage !== 'undefined' && localStorage.getItem('jupiter_stats_section_tab')) || 'all',
       secPackDisplayMode: (typeof localStorage !== 'undefined' && localStorage.getItem('jupiter_sec_pack_display_mode')) || 'both',
       qcDialogOpen: false,
@@ -2283,15 +2393,23 @@ export default {
       auditLogRecordId: 0,
       issueDialogOpen: false,
       issueDialogRecordId: 0,
-      productionTabs: [
-        { value: 0, label: 'list_production', icon: 'mdi-view-list-outline' },
-        ...(useAuth().hasPermission('production.create') ? [{ value: 1, label: 'add_production', icon: 'mdi-sticker-plus-outline' }] : [])
-      ]
     };
   },
   computed:{
     ...script.computed,
     auth(){return useAuth()},
+    productionTabs() {
+      const tabs = [
+        { value: 0, label: this.$t('list_production'), icon: 'mdi-view-list-outline' },
+      ];
+      if (this.auth.hasPermission('production.create')) {
+        tabs.push({ value: 1, label: this.$t('add_production'), icon: 'mdi-sticker-plus-outline' });
+      }
+      if (this.auth.hasPermission('production.view')) {
+        tabs.push({ value: 2, label: this.$t('production_packaging_statistics'), icon: 'mdi-chart-box-outline' });
+      }
+      return tabs;
+    },
     defaultColWidths() {
       return {
         ...tableConfigMixin.computed.defaultColWidths.call(this),
@@ -2324,6 +2442,14 @@ export default {
         { value: 'measure', label: this.$t('measure'), icon: 'mdi-ruler' },
         { value: 'both', label: this.$t('both'), icon: 'mdi-view-parallel-outline' }
       ];
+    },
+    packagingConsumptionItems() {
+      const stats = this.secondaryPackagingStats;
+      if (!stats) return [];
+      const raw = Array.isArray(stats.items)
+        ? stats.items
+        : (Array.isArray(stats.components) ? stats.components : []);
+      return raw.filter(c => c && (Number(c.qte || 0) > 0 || Number(c.total_cost || 0) > 0));
     }
   },
   methods:{
@@ -2353,6 +2479,14 @@ export default {
       if (!wh) return '';
       return wh[`name_${this.currentLang}`] || wh.name || '';
     },
+    formatMultiplier(val) {
+      const num = Number(val);
+      if (!Number.isFinite(num)) return '1,00';
+      return new Intl.NumberFormat('fr-FR', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 4,
+      }).format(num);
+    },
     getPkgConsumedQty(pkg) {
       if (!pkg) return 0;
       if (pkg.consumed_quantity !== undefined && pkg.consumed_quantity !== null) {
@@ -2373,16 +2507,8 @@ export default {
       }
       return Math.round(rows.reduce((sum, pkg) => sum + this.getPkgConsumedQty(pkg), 0) * 100) / 100;
     },
-    getPackagingIcon(key) {
-      const icons = {
-        caisses: 'mdi-package-variant-closed',
-        cellophane: 'mdi-layers-triple-outline',
-        plastique: 'mdi-shopping-outline',
-        strapex: 'mdi-tape-measure',
-        palletes: 'mdi-pallet',
-        scotch: 'mdi-sticker-circle-outline',
-      };
-      return icons[key] || 'mdi-package-variant-closed';
+    getPackagingIcon() {
+      return 'mdi-package-variant-closed';
     },
     setStatsSectionTab(tab) {
       this.statsActiveTab = tab;
@@ -2565,7 +2691,14 @@ export default {
         localStorage.setItem('jupiter_sec_pack_display_mode', v);
       }
     },
-    activeTab(v){if(v===0){this.$nextTick(()=>window.dispatchEvent(new Event('resize')))}},
+    activeTab(v) {
+      if (v === 2) {
+        this.hasMountedPkgStats = true;
+      }
+      if (v === 0 || v === 2) {
+        this.$nextTick(() => window.dispatchEvent(new Event('resize')));
+      }
+    },
     showInvoice(v){if(v&&this.uninvoicedSelectedProductions.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}
   },
   mounted(){script.mounted.call(this);if(this.loadTableConfig)this.loadTableConfig()},
@@ -2672,8 +2805,16 @@ export default {
 .lp-detail-group-header{padding:8px 14px;background:rgba(0,137,123,.06);font-size:13px}
 .lp-pkg-group{border-color:rgba(0,137,123,.28)}
 .lp-pkg-group-header{background:rgba(0,137,123,.09)}
+.lp-pkg-accent{color:#00897B}
 :deep(.v-theme--dark) .lp-pkg-group,.v-theme--dark .lp-pkg-group{border-color:rgba(38,166,154,.36)}
 :deep(.v-theme--dark) .lp-pkg-group-header,.v-theme--dark .lp-pkg-group-header{background:rgba(0,137,123,.18)}
+:deep(.v-theme--dark) .lp-pkg-accent,.v-theme--dark .lp-pkg-accent{color:#4DB6AC}
+.lp-cat-cell-wrap{max-width:100%;overflow:hidden}
+.lp-cat-chip{min-width:0;max-width:100%}
+.lp-row-pkg-badge{display:inline-flex;align-items:center;gap:3px;flex-shrink:0;height:18px;padding:0 5px;border-radius:999px;font-size:10.5px;font-weight:700;line-height:1;background:rgba(0,137,123,.14);border:1px solid rgba(0,137,123,.32);color:#00695C;cursor:pointer;transition:background .15s ease,transform .15s ease}
+.lp-row-pkg-badge:hover{background:rgba(0,137,123,.24);transform:translateY(-1px)}
+:deep(.v-theme--dark) .lp-row-pkg-badge,.v-theme--dark .lp-row-pkg-badge{background:rgba(0,137,123,.24);border-color:rgba(38,166,154,.44);color:#80CBC4}
+.density-dense .lp-row-pkg-badge{height:16px;padding:0 4px;font-size:9.5px}
 .lp-detail-table{width:100%;border-collapse:collapse;font-size:12px}
 .lp-detail-table th{padding:6px 10px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;opacity:.6;text-align:center;border-bottom:1px solid rgba(var(--v-border-color),.1)}
 .lp-detail-table td{padding:6px 10px;text-align:center;border-bottom:1px solid rgba(var(--v-border-color),.05)}
@@ -2754,6 +2895,13 @@ export default {
 :deep(.v-theme--dark) .text-blue-grey-darken-3,
 .v-theme--dark .text-blue-grey-darken-3 {
   color: #B0BEC5 !important;
+}
+.lp-secpkg-val {
+  color: #37474F;
+}
+:deep(.v-theme--dark) .lp-secpkg-val,
+.v-theme--dark .lp-secpkg-val {
+  color: #CFD8DC;
 }
 
 /* Fullscreen Expanded Workspace Mode */

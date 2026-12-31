@@ -45,6 +45,50 @@ function normalizeIntIdList(ids) {
   return normalized.length > 0 ? normalized : null;
 }
 
+function safeParseJsonObject(val) {
+  if (val && typeof val === 'object') return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    try {
+      const parsed = JSON.parse(val);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function normalizeProductionRecord(prod) {
+  if (!prod || typeof prod !== 'object') return prod;
+  const hasBreakdown = Object.prototype.hasOwnProperty.call(prod, 'secondary_packaging_breakdown');
+  const hasMode = Object.prototype.hasOwnProperty.call(prod, 'secondary_packaging_mode');
+  const hasDetails = Object.prototype.hasOwnProperty.call(prod, 'detail_productions') && Array.isArray(prod.detail_productions);
+  if (!hasBreakdown && !hasMode && !hasDetails) {
+    return prod;
+  }
+  const next = { ...prod };
+  let parsedBreakdown = null;
+  if (hasBreakdown) {
+    parsedBreakdown = safeParseJsonObject(prod.secondary_packaging_breakdown);
+    next.secondary_packaging_breakdown = parsedBreakdown;
+  }
+  if (hasMode) {
+    next.secondary_packaging_mode = prod.secondary_packaging_mode || parsedBreakdown?.mode || null;
+  }
+  if (hasDetails) {
+    next.detail_productions = prod.detail_productions.map(dp => {
+      if (!dp || typeof dp !== 'object' || !Object.prototype.hasOwnProperty.call(dp, 'secondary_packaging_details')) {
+        return dp;
+      }
+      return {
+        ...dp,
+        secondary_packaging_details: safeParseJsonObject(dp.secondary_packaging_details),
+      };
+    });
+  }
+  return next;
+}
+
 /**
  * 1. Productions
  */
@@ -84,6 +128,8 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
         total_weight
         total_price
         total_secondary_packaging_cost
+        secondary_packaging_mode
+        secondary_packaging_breakdown
         fresh_reception_weight
         frozen_production_weight
         guano_production_weight
@@ -97,16 +143,18 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
           nbr_box
           multiplier
           consumed_quantity
+          unit_price
+          total_cost
           warehouse_id
           notes
           package_type { id name name_fr name_en name_es size type_emballage }
-          warehouse { id name }
+          warehouse { id name stock_type }
         }
         detail_productions {
           id
           production_id
           detail_production_category_id
-          detail_production_category { id name allowed_stock_regimes }
+          detail_production_category { id name allowed_stock_regimes allow_secondary_packaging allow_package_type allow_nbr_box article_type }
           article_description
           stockable_id
           stockable_type
@@ -124,6 +172,7 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
           unit_price
           total_price
           secondary_packaging_cost
+          secondary_packaging_details
           temperature
           is_rejected
         }
@@ -140,7 +189,7 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
     all,
     fish_process_type_ids: normalizedProcessTypeIds,
   });
-  return data?.productions || [];
+  return (data?.productions || []).map(normalizeProductionRecord);
 }
 
 /**

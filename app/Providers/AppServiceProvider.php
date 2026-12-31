@@ -131,6 +131,7 @@ class AppServiceProvider extends ServiceProvider
             'DetailCharge'  => \App\Models\DetailCharge::class,
             'DetailShipping'  => \App\Models\DetailShipping::class,
             'DetailProduction'  => \App\Models\DetailProduction::class,
+            'DetailProductionPackage'  => \App\Models\DetailProductionPackage::class,
             'DetailWarehouseTransfer'  => \App\Models\DetailWarehouseTransfer::class,
             'User'  => \App\Models\User::class,
         ]);

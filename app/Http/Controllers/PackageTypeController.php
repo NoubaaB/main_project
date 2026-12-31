@@ -12,7 +12,7 @@ class PackageTypeController extends Controller
 
     public function index()
     {
-        $package_types = PackageType::with('components.targetPackageType')->orderBy('name_fr')->get();
+        $package_types = PackageType::orderBy('name_fr')->get();
         return response()->json(['package_types' => $package_types]);
     }
 
@@ -26,37 +26,17 @@ class PackageTypeController extends Controller
             'size' => 'nullable|max:255',
             'description' => 'nullable|string|max:1000',
             'type_emballage' => 'nullable|string|max:255',
-            'components' => 'nullable|array',
-            'components.*.target_package_type_id' => 'required|exists:package_types,id',
-            'components.*.multiplier' => 'nullable|numeric|min:0.0001',
         ]);
-
-        $components = $validated['components'] ?? [];
-        unset($validated['components']);
 
         $validated['name_en'] = $validated['name_en'] ?? $validated['name_fr'] ?? $request->input('name', '');
         $validated['name_es'] = $validated['name_es'] ?? $validated['name_fr'] ?? $request->input('name', '');
         $validated['size'] = (int)($validated['size'] ?? 0);
         $validated['name_in_invoice'] = $validated['name_in_invoice'] ?? $validated['name_fr'] ?? '';
 
-        $packageType = $this->withoutObserverBroadcast(['PackageType'], function () use ($validated, $components) {
-            $packageType = PackageType::create($validated);
-
-            if (!empty($components)) {
-                foreach ($components as $comp) {
-                    if (!empty($comp['target_package_type_id'])) {
-                        $packageType->components()->create([
-                            'target_package_type_id' => $comp['target_package_type_id'],
-                            'multiplier' => $comp['multiplier'] ?? 1.0000,
-                        ]);
-                    }
-                }
-            }
-
-            return $packageType;
+        $packageType = $this->withoutObserverBroadcast(['PackageType'], function () use ($validated) {
+            return PackageType::create($validated);
         });
 
-        $packageType->load('components.targetPackageType');
         $this->broadcastChange('PackageType', 'created', $packageType->id, $packageType->toArray());
 
         return response()->json(['package_type' => $packageType], 201);
@@ -64,7 +44,6 @@ class PackageTypeController extends Controller
 
     public function show(PackageType $packageType)
     {
-        $packageType->load('components.targetPackageType');
         return response()->json(['package_type' => $packageType]);
     }
 
@@ -78,32 +57,12 @@ class PackageTypeController extends Controller
             'size' => 'nullable|max:255',
             'description' => 'nullable|string|max:1000',
             'type_emballage' => 'nullable|string|max:255',
-            'components' => 'nullable|array',
-            'components.*.target_package_type_id' => 'required|exists:package_types,id',
-            'components.*.multiplier' => 'nullable|numeric|min:0.0001',
         ]);
 
-        $hasComponents = array_key_exists('components', $validated);
-        $components = $validated['components'] ?? [];
-        unset($validated['components']);
-
-        $this->withoutObserverBroadcast(['PackageType'], function () use ($packageType, $validated, $hasComponents, $components) {
+        $this->withoutObserverBroadcast(['PackageType'], function () use ($packageType, $validated) {
             $packageType->update($validated);
-
-            if ($hasComponents) {
-                $packageType->components()->delete();
-                foreach ($components as $comp) {
-                    if (!empty($comp['target_package_type_id'])) {
-                        $packageType->components()->create([
-                            'target_package_type_id' => $comp['target_package_type_id'],
-                            'multiplier' => $comp['multiplier'] ?? 1.0000,
-                        ]);
-                    }
-                }
-            }
         });
 
-        $packageType->load('components.targetPackageType');
         $this->broadcastChange('PackageType', 'updated', $packageType->id, $packageType->toArray());
 
         return response()->json(['package_type' => $packageType]);

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\DetailProductionCategory;
+use App\Services\SecondaryPackagingService;
 use App\Support\DetailStockRegimeValidator;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -74,9 +75,31 @@ class DetailProductionCategoryController extends Controller
         ]);
         $data = $this->normalizeAllowedStockRegimes($data, $item);
         $oldData = $item->toArray();
+        $oldAllow = (bool) $item->allow_secondary_packaging;
         $item->update($data);
+        $item->refresh();
+
+        $recalc = null;
+        if ((bool) $item->allow_secondary_packaging !== $oldAllow) {
+            $recalc = SecondaryPackagingService::recalculateForDetailCategory((int) $item->id);
+            if ((int) ($recalc['productions_count'] ?? 0) > 0) {
+                $this->broadcastChange('Production', 'refresh', 0, [
+                    'requires_refresh' => true,
+                    'source' => 'detail_production_category',
+                    'detail_production_category_id' => (int) $item->id,
+                    'allow_secondary_packaging' => (bool) $item->allow_secondary_packaging,
+                    'productions_count' => (int) $recalc['productions_count'],
+                ]);
+            }
+        }
+
         $this->broadcastChange('DetailProductionCategory', 'updated', $item->id, $item->toArray(), $oldData);
-        return response()->json(['detail_production_category' => $item]);
+
+        $response = ['detail_production_category' => $item];
+        if ($recalc !== null) {
+            $response['recalculation'] = $recalc;
+        }
+        return response()->json($response);
     }
 
     public function destroy($id)

@@ -16,15 +16,14 @@ use App\Models\DetailCharge;
 use App\Models\DetailChargeCategory;
 use App\Models\DetailProduction;
 use App\Models\DetailProductionCategory;
+use App\Models\DetailProductionPackage;
 use App\Models\Fishery;
 use App\Models\FishFamily;
 use App\Models\FishType;
 use App\Models\FiscalYearClosing;
 use App\Models\GuanoType;
 use App\Models\Origin;
-use App\Models\PackageSecondaryConfig;
 use App\Models\PackageType;
-use App\Models\PackageTypeComponent;
 use App\Models\Production;
 use App\Models\ProductionCategory;
 use App\Models\QualityControl;
@@ -138,6 +137,7 @@ function ppSeedDependencies(): array
         'enable_origin_id' => true,
         'enable_suppliers' => true,
         'enable_clients' => true,
+        'enable_detail_package' => true,
     ]);
 
     $detailCategory = DetailProductionCategory::create([
@@ -211,6 +211,14 @@ function ppSeedDependencies(): array
         'allow_production_effect' => true,
     ]);
 
+    $packagingWarehouse = Warehouse::create([
+        'name' => 'Magasin Emballage Production ' . Str::random(4),
+        'warehouse_type' => 'PackageType',
+        'stock_type' => Warehouse::STOCK_TYPE_COMPANY,
+        'is_carton_source' => true,
+        'allow_production_effect' => true,
+    ]);
+
     $spareWarehouse = Warehouse::create([
         'name' => 'Magasin Pièces ' . Str::random(4),
         'stock_type' => Warehouse::STOCK_TYPE_SPARE_PARTS,
@@ -261,28 +269,9 @@ function ppSeedDependencies(): array
         'size' => 1,
     ]);
 
-    // Link PackageType -> Component PackageType (multiplier 2 component units per box)
-    PackageTypeComponent::create([
-        'package_type_id' => $packageType->id,
-        'target_package_type_id' => $componentPackageType->id,
-        'multiplier' => 2.0,
-    ]);
-
-    // Configure secondary packaging cost: 1 * 5.0 + 0.5 * 10.0 = 10.0 MAD per box
-    $secondaryConfig = PackageSecondaryConfig::create([
-        'package_type_id' => $packageType->id,
-        'date_start' => now()->subYear()->toDateString(),
-        'date_end' => null,
-        'caisses_qte' => 1.0,
-        'caisses_price' => 5.0,
-        'cellophane_qte' => 0.5,
-        'cellophane_price' => 10.0,
-        'unit_cost' => 10.0,
-    ]);
-
-    // Seed component PackageType stock_in balance in merchandise warehouse for FIFO deduction
+    // Seed explicit PackageType stock_in balance in Packaging Warehouse for DetailProductionPackage stock-out & pricing
     $componentPackageBalance = WarehouseBalance::create([
-        'warehouse_id' => $companyWarehouse->id,
+        'warehouse_id' => $packagingWarehouse->id,
         'stockable_type' => 'PackageType',
         'stockable_id' => $componentPackageType->id,
         'warehouse_operation' => 'stock_in',
@@ -307,6 +296,7 @@ function ppSeedDependencies(): array
         'ship',
         'origin',
         'companyWarehouse',
+        'packagingWarehouse',
         'spareWarehouse',
         'fishFamily',
         'freshFishType',
@@ -314,7 +304,6 @@ function ppSeedDependencies(): array
         'guanoType',
         'packageType',
         'componentPackageType',
-        'secondaryConfig',
         'componentPackageBalance'
     );
 }
@@ -353,7 +342,7 @@ function ppValidProductionPayload(array $deps, array $overrides = []): array
         ],
     ];
 
-    foreach (['reception_tracking_number', 'tracking_onp_numbers', 'production_tracking_number', 'details'] as $replaceKey) {
+    foreach (['reception_tracking_number', 'tracking_onp_numbers', 'production_tracking_number', 'details', 'package_details'] as $replaceKey) {
         if (array_key_exists($replaceKey, $overrides)) {
             $base[$replaceKey] = $overrides[$replaceKey];
             unset($overrides[$replaceKey]);
@@ -708,9 +697,9 @@ it('3a. recomputes server-side totals, SecondaryPackagingService costs, equilibr
         'total_price' => 3000.0,
     ]);
 
-    // 1. Forged totals, secondary packaging, equilibrium, AND omitted tracking/supplier/fishery/ship/origin inherited from charge_id
+    // 1. Forged totals, packaging cost, equilibrium, AND omitted tracking/supplier/fishery/ship/origin inherited from charge_id
     // Frozen 120 kg @ 30 = 3600 MAD; Guano 40 kg @ 10 = 400 MAD => total_weight=160, total_price=4000, fresh=200, equilibrium=-40 (shortage)
-    // Secondary packaging: 8 boxes * 10.0 unit_cost = 80.0 MAD
+    // Explicit user-entered package_details: 8 boxes * multiplier 4 = 32 units @ 2.5 MAD (WarehouseBalance) = 80.0 MAD
     $forgedPayload = [
         'date' => now()->toDateString(),
         'production_category_id' => $deps['productionCategory']->id,
@@ -753,6 +742,14 @@ it('3a. recomputes server-side totals, SecondaryPackagingService costs, equilibr
                 'warehouse_operation' => 'stock_in',
             ],
         ],
+        'package_details' => [
+            [
+                'package_type_id' => $deps['componentPackageType']->id,
+                'nbr_box' => 8,
+                'multiplier' => 4,
+                'warehouse_id' => $deps['packagingWarehouse']->id,
+            ],
+        ],
     ];
 
     $flow = ppProposeConfirmExecute($this, [
@@ -762,6 +759,7 @@ it('3a. recomputes server-side totals, SecondaryPackagingService costs, equilibr
 
     $propSummary = $flow['propose']->json('proposal.preview_summary.production_summary');
     $warnings = (array) $flow['propose']->json('proposal.preview_summary.warnings');
+    $stockImpact = collect((array) $flow['propose']->json('proposal.preview_summary.stock_impact'));
 
     expect($propSummary['client_totals_overridden'] ?? false)->toBeTrue()
         ->and($warnings)->not->toBeEmpty()
@@ -772,14 +770,18 @@ it('3a. recomputes server-side totals, SecondaryPackagingService costs, equilibr
         ->and((float) $propSummary['frozen_production_weight_kg'])->toBe(120.0)
         ->and((float) $propSummary['guano_production_weight_kg'])->toBe(40.0)
         ->and((float) $propSummary['equilibrium_kg'])->toBe(-40.0)
-        ->and($propSummary['equilibrium_status'])->toBe('shortage');
+        ->and($propSummary['equilibrium_status'])->toBe('shortage')
+        ->and($stockImpact->firstWhere('kind', 'manual_packaging_stock_out'))->not->toBeNull()
+        ->and($stockImpact->firstWhere('kind', 'secondary_packaging_stock_out'))->toBeNull();
 
     $flow['execute']->assertStatus(200);
-    $production = Production::with('detailProductions')->findOrFail((int) $flow['execute']->json('execution_result.production_id'));
+    $production = Production::with(['detailProductions', 'detailProductionPackages'])->findOrFail((int) $flow['execute']->json('execution_result.production_id'));
 
     expect((float) $production->total_weight)->toBe(160.0)
         ->and((float) $production->total_price)->toBe(4000.0)
         ->and((float) $production->total_secondary_packaging_cost)->toBe(80.0)
+        ->and((float) $production->total_packaging_consumed)->toBe(32.0)
+        ->and($production->detailProductionPackages)->toHaveCount(1)
         ->and((float) $production->fresh_reception_weight)->toBe(200.0)
         ->and((float) $production->frozen_production_weight)->toBe(120.0)
         ->and((float) $production->guano_production_weight)->toBe(40.0)
@@ -796,9 +798,8 @@ it('3a. recomputes server-side totals, SecondaryPackagingService costs, equilibr
 
     $frozenLine = $production->detailProductions->firstWhere('stockable_type', 'FishType');
     expect((float) $frozenLine->total_price)->toBe(3600.0)
-        ->and((float) $frozenLine->secondary_packaging_cost)->toBe(80.0)
-        ->and((int) ($frozenLine->secondary_packaging_details['config_id'] ?? 0))->toBe($deps['secondaryConfig']->id)
-        ->and((float) ($frozenLine->secondary_packaging_details['unit_cost'] ?? 0))->toBe(10.0);
+        ->and((float) $frozenLine->secondary_packaging_cost)->toBe(0.0)
+        ->and($frozenLine->secondary_packaging_details)->toBeNull();
 
     // 2. Duplicate charge_id (1-to-1) rejected (422)
     $this->postJson('/api/ai/mutations/production/proposals', [
@@ -1252,7 +1253,7 @@ it('4. executes full Production lifecycle (create -> update -> submit -> cancel)
     $pkgBalance = $deps['componentPackageBalance'];
 
     // 4a. create_draft_production -> allow_invoice=false, supplier_invoice_id=null, client_invoice_id=null,
-    //     primary WarehouseBalance (stock_in) + secondary packaging FIFO WarehouseBalanceOperation (5 boxes * 2 = 10 component units)
+    //     primary WarehouseBalance (stock_in) + explicit DetailProductionPackage FIFO WarehouseBalanceOperation (5 boxes * 2 = 10 units @ 2.5 = 25.0 MAD)
     $createFlow = ppProposeConfirmExecute($this, [
         'action_name' => 'create_draft_production',
         'payload' => ppValidProductionPayload($deps, [
@@ -1267,22 +1268,30 @@ it('4. executes full Production lifecycle (create -> update -> submit -> cancel)
                 'warehouse_id' => $deps['companyWarehouse']->id,
                 'warehouse_operation' => 'stock_in',
             ]],
+            'package_details' => [[
+                'package_type_id' => $deps['componentPackageType']->id,
+                'nbr_box' => 5,
+                'multiplier' => 2,
+                'warehouse_id' => $deps['packagingWarehouse']->id,
+            ]],
         ]),
     ]);
     $createFlow['execute']->assertStatus(200);
     $prodId = (int) $createFlow['execute']->json('execution_result.production_id');
-    $prod = Production::with('detailProductions')->findOrFail($prodId);
+    $prod = Production::with(['detailProductions', 'detailProductionPackages'])->findOrFail($prodId);
     $oldDetailId = (int) $prod->detailProductions->firstOrFail()->id;
+    $oldPkgId = (int) $prod->detailProductionPackages->firstOrFail()->id;
 
     expect((bool) $prod->allow_invoice)->toBeFalse()
         ->and($prod->supplier_invoice_id)->toBeNull()
         ->and($prod->client_invoice_id)->toBeNull()
         ->and((float) $prod->total_price)->toBe(2000.0)
-        ->and((float) $prod->total_secondary_packaging_cost)->toBe(50.0)
+        ->and((float) $prod->total_packaging_consumed)->toBe(10.0)
+        ->and((float) $prod->total_secondary_packaging_cost)->toBe(25.0)
         ->and(WarehouseBalance::where('source_type', 'DetailProduction')->where('source_id', $oldDetailId)->count())->toBe(1)
-        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailProduction')->where('source_id', $oldDetailId)->sum('package_count'))->toBe(10.0);
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailProductionPackage')->where('source_id', $oldPkgId)->sum('package_count'))->toBe(10.0);
 
-    // 4b. update_draft_production -> reverses old primary + secondary FIFO ops, replaces details, re-applies new ops (8 boxes * 2 = 16 units), allow_invoice stays false
+    // 4b. update_draft_production -> reverses old primary + DetailProductionPackage ops, replaces details & packages, re-applies new ops (8 boxes * 2 = 16 units @ 2.5 = 40.0 MAD), allow_invoice stays false
     $updateFlow = ppProposeConfirmExecute($this, [
         'action_name' => 'update_draft_production',
         'payload' => [
@@ -1300,24 +1309,33 @@ it('4. executes full Production lifecycle (create -> update -> submit -> cancel)
                     'warehouse_id' => $deps['companyWarehouse']->id,
                     'warehouse_operation' => 'stock_in',
                 ]],
+                'package_details' => [[
+                    'package_type_id' => $deps['componentPackageType']->id,
+                    'nbr_box' => 8,
+                    'multiplier' => 2,
+                    'warehouse_id' => $deps['packagingWarehouse']->id,
+                ]],
             ],
         ],
     ]);
     $updateFlow['execute']->assertStatus(200);
 
-    $prod = $prod->fresh(['detailProductions']);
+    $prod = $prod->fresh(['detailProductions', 'detailProductionPackages']);
     $newDetailId = (int) $prod->detailProductions->firstOrFail()->id;
+    $newPkgId = (int) $prod->detailProductionPackages->firstOrFail()->id;
     expect($newDetailId)->not->toBe($oldDetailId)
+        ->and($newPkgId)->not->toBe($oldPkgId)
         ->and((bool) $prod->allow_invoice)->toBeFalse()
         ->and($prod->production_type)->toBe('intern')
         ->and((float) $prod->total_weight)->toBe(150.0)
         ->and((float) $prod->total_price)->toBe(3300.0)
-        ->and((float) $prod->total_secondary_packaging_cost)->toBe(80.0)
+        ->and((float) $prod->total_packaging_consumed)->toBe(16.0)
+        ->and((float) $prod->total_secondary_packaging_cost)->toBe(40.0)
         ->and(WarehouseBalance::where('source_type', 'DetailProduction')->where('source_id', $oldDetailId)->count())->toBe(0)
-        ->and(WarehouseBalanceOperation::where('source_type', 'DetailProduction')->where('source_id', $oldDetailId)->count())->toBe(0)
+        ->and(WarehouseBalanceOperation::where('source_type', 'DetailProductionPackage')->where('source_id', $oldPkgId)->count())->toBe(0)
         ->and(WarehouseBalance::where('source_type', 'DetailProduction')->where('source_id', $newDetailId)->count())->toBe(1)
         ->and((float) WarehouseBalance::where('source_type', 'DetailProduction')->where('source_id', $newDetailId)->firstOrFail()->total_weight)->toBe(150.0)
-        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailProduction')->where('source_id', $newDetailId)->sum('package_count'))->toBe(16.0);
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailProductionPackage')->where('source_id', $newPkgId)->sum('package_count'))->toBe(16.0);
 
     // 4c. submit_draft_production -> requires ai.mutations.high_impact + typed CONFIRM-XXXXXX, flips allow_invoice=true with 0 invoices/payments created
     $noHighImpact = ppRoleUser('NoHighImpactProdSubmit', array_values(array_diff(ppFullOperatorPermissions(), ['ai.mutations.high_impact'])));
@@ -1345,7 +1363,7 @@ it('4. executes full Production lifecycle (create -> update -> submit -> cancel)
         ->and(ClientPayment::count())->toBe(0);
 
     // 4d. cancel_draft_production -> requires ai.mutations.delete + ai.mutations.high_impact + typed challenge;
-    //     soft-deletes & reverses BOTH primary WarehouseBalance AND secondary packaging WarehouseBalanceOperation cleanly
+    //     soft-deletes & reverses BOTH primary WarehouseBalance AND DetailProductionPackage WarehouseBalanceOperation cleanly
     $toCancelFlow = ppProposeConfirmExecute($this, [
         'action_name' => 'create_draft_production',
         'payload' => ppValidProductionPayload($deps, [
@@ -1360,13 +1378,20 @@ it('4. executes full Production lifecycle (create -> update -> submit -> cancel)
                 'warehouse_id' => $deps['companyWarehouse']->id,
                 'warehouse_operation' => 'stock_in',
             ]],
+            'package_details' => [[
+                'package_type_id' => $deps['componentPackageType']->id,
+                'nbr_box' => 4,
+                'multiplier' => 2,
+                'warehouse_id' => $deps['packagingWarehouse']->id,
+            ]],
         ]),
     ]);
     $cancelProdId = (int) $toCancelFlow['execute']->json('execution_result.production_id');
     $cancelDetailId = (int) DetailProduction::where('production_id', $cancelProdId)->firstOrFail()->id;
+    $cancelPkgId = (int) DetailProductionPackage::where('production_id', $cancelProdId)->firstOrFail()->id;
 
     expect(WarehouseBalance::where('source_type', 'DetailProduction')->where('source_id', $cancelDetailId)->count())->toBe(1)
-        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailProduction')->where('source_id', $cancelDetailId)->sum('package_count'))->toBe(8.0);
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailProductionPackage')->where('source_id', $cancelPkgId)->sum('package_count'))->toBe(8.0);
 
     $cancelFlow = ppProposeConfirmExecute($this, [
         'action_name' => 'cancel_draft_production',
@@ -1380,7 +1405,7 @@ it('4. executes full Production lifecycle (create -> update -> submit -> cancel)
     expect(Production::find($cancelProdId))->toBeNull()
         ->and($trashedProd->deleted_at)->not->toBeNull()
         ->and(WarehouseBalance::where('source_type', 'DetailProduction')->where('source_id', $cancelDetailId)->count())->toBe(0)
-        ->and(WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailProduction')->where('source_id', $cancelDetailId)->count())->toBe(0)
+        ->and(WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailProductionPackage')->where('source_id', $cancelPkgId)->count())->toBe(0)
         ->and($pkgBalance->fresh()->is_finished)->toBeFalse();
 
     // 4e. Blocks update, submit, cancel on supplier-invoiced & client-invoiced productions (422)

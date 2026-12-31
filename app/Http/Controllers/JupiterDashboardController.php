@@ -17,6 +17,7 @@ use App\Models\CostConfiguration;
 use App\Models\FishProcessType;
 use App\Models\GuanoType;
 use App\Models\FishType;
+use App\Services\SecondaryPackagingService;
 use Carbon\Carbon;
 
 class JupiterDashboardController extends Controller
@@ -290,8 +291,8 @@ class JupiterDashboardController extends Controller
             }
         }
 
-        // Secondary Packaging Component breakdown
-        $secondaryPackagingStats = $this->computeSecondaryPackagingStats($start, $end);
+        // Secondary Packaging Component breakdown (respecting exact active filters + manual vs auto modes)
+        $secondaryPackagingStats = $this->computeSecondaryPackagingStats($start, $end, $filters);
 
         // ════════════════════════════════════════════════════════════════
         // 3. SHIPPINGS (Total & By-Category)
@@ -715,86 +716,121 @@ class JupiterDashboardController extends Controller
     }
 
     /**
-     * Compute secondary packaging statistics from productions in the date range.
+     * Compute secondary packaging statistics from productions matching the date range & active filters,
+     * using SecondaryPackagingService::buildProductionBreakdown (respecting manual vs automatic vs none
+     * with zero double-counting so grand_total matches prodSummaryData.total_sec_cost 1-to-1).
      */
-    private function computeSecondaryPackagingStats(Carbon $start, Carbon $end): array
+    private function computeSecondaryPackagingStats(Carbon $start, Carbon $end, array $filters = []): array
     {
-        $defaultComps = [
-            'caisses'    => ['key' => 'caisses',    'label' => 'Caisses',    'unit' => 'U',       'qte' => 0.0, 'total_cost' => 0.0],
-            'cellophane' => ['key' => 'cellophane', 'label' => 'Cellophane', 'unit' => 'Kg',      'qte' => 0.0, 'total_cost' => 0.0],
-            'plastique'  => ['key' => 'plastique',  'label' => 'Plastique',  'unit' => 'Kg',      'qte' => 0.0, 'total_cost' => 0.0],
-            'strapex'    => ['key' => 'strapex',    'label' => 'Strapex',    'unit' => 'm',       'qte' => 0.0, 'total_cost' => 0.0],
-            'palletes'   => ['key' => 'palletes',   'label' => 'Palettes',   'unit' => 'U',       'qte' => 0.0, 'total_cost' => 0.0],
-            'scotch'     => ['key' => 'scotch',     'label' => 'Scotch',     'unit' => 'Rouleau', 'qte' => 0.0, 'total_cost' => 0.0],
-        ];
+        $componentsByKey = [];
 
-        $details = DB::table('detail_productions')
-            ->join('productions', 'productions.id', '=', 'detail_productions.production_id')
-            ->whereBetween('productions.date', [$start, $end])
-            ->whereNull('productions.deleted_at')
-            ->whereNull('detail_productions.deleted_at')
-            ->whereNotNull('detail_productions.secondary_packaging_details')
-            ->select('detail_productions.nbr_box', 'detail_productions.secondary_packaging_cost', 'detail_productions.secondary_packaging_details')
-            ->get();
+        $query = Production::with([
+            'productionCategory',
+            'detailProductions.detailProductionCategory',
+            'detailProductionPackages.packageType',
+        ])->whereBetween('date', [$start, $end]);
+        $this->applyFilters($query, $filters, 'productions', 'detailProductions');
 
-        $directSum = 0;
-        foreach ($details as $row) {
-            $directSum += (float) ($row->secondary_packaging_cost ?? 0);
-            $sec = $row->secondary_packaging_details;
-            if (is_string($sec)) {
-                $sec = json_decode($sec, true);
-            }
-            if (!is_array($sec)) {
+        $productions = $query->get();
+
+        $configsByPkg = SecondaryPackagingService::preloadConfigsByPackageType();
+        $pkgUnitPrices = SecondaryPackagingService::loadPackagingUnitPricesMap();
+
+        $grandTotal = 0.0;
+        $totalBoxes = 0.0;
+        $productionsCount = 0;
+        $manualCount = 0;
+        $autoCount = 0;
+        $manualTotalCost = 0.0;
+        $autoTotalCost = 0.0;
+
+        foreach ($productions as $prod) {
+            $breakdown = SecondaryPackagingService::buildProductionBreakdown($prod, $configsByPkg, $pkgUnitPrices);
+            $mode = $breakdown['mode'] ?? 'none';
+
+            if ($mode === 'none') {
                 continue;
             }
 
-            $nbrBox = (float) ($sec['nbr_box'] ?? $row->nbr_box ?? 0);
-            if (!empty($sec['components']) && is_array($sec['components'])) {
-                foreach ($sec['components'] as $c) {
-                    $k = $c['key'] ?? ($c['name'] ?? null);
-                    if (!$k) continue;
-                    if (!isset($defaultComps[$k])) {
-                        $defaultComps[$k] = [
-                            'key'        => $k,
-                            'label'      => $c['name'] ?? ucfirst($k),
-                            'unit'       => $c['unit'] ?? '',
-                            'qte'        => 0.0,
-                            'total_cost' => 0.0,
-                        ];
-                    }
-                    $qte = (float) ($c['qte'] ?? 0);
-                    $price = (float) ($c['price'] ?? 0);
-                    $compQte = $nbrBox * $qte;
-                    $compCost = $compQte * $price;
-                    $defaultComps[$k]['qte'] += $compQte;
-                    $defaultComps[$k]['total_cost'] += $compCost;
+            $prodCost = round((float) ($breakdown['total_cost'] ?? 0), 2);
+            $prodBoxes = (float) ($breakdown['nbr_box'] ?? 0);
+
+            $productionsCount++;
+            $totalBoxes += $prodBoxes;
+            $grandTotal += $prodCost;
+
+            if ($mode === 'manual') {
+                $manualCount++;
+                $manualTotalCost += $prodCost;
+            } elseif ($mode === 'automatic') {
+                $autoCount++;
+                $autoTotalCost += $prodCost;
+            }
+
+            foreach (($breakdown['components'] ?? []) as $c) {
+                $qte = (float) ($c['qte'] ?? 0);
+                $cost = (float) ($c['total_cost'] ?? 0);
+                if ($qte <= 0 && $cost <= 0) {
+                    continue;
                 }
-            } else {
-                foreach (['caisses', 'cellophane', 'plastique', 'strapex', 'palletes', 'scotch'] as $comp) {
-                    $qte = (float) ($sec["{$comp}_qte"] ?? 0);
-                    $price = (float) ($sec["{$comp}_price"] ?? 0);
-                    $compQte = $nbrBox * $qte;
-                    $compCost = $compQte * $price;
-                    $defaultComps[$comp]['qte'] += $compQte;
-                    $defaultComps[$comp]['total_cost'] += $compCost;
+
+                $k = $c['key'] ?? ($c['name'] ?? null);
+                if (!$k) {
+                    continue;
                 }
+                if (!isset($componentsByKey[$k])) {
+                    $label = $c['name'] ?? ucfirst((string) $k);
+                    $componentsByKey[$k] = [
+                        'key'             => $k,
+                        'name'            => $label,
+                        'label'           => $label,
+                        'unit'            => $c['unit'] ?? '',
+                        'qte'             => 0.0,
+                        'total_cost'      => 0.0,
+                        'package_type_id' => isset($c['package_type_id']) && is_numeric($c['package_type_id']) && (int) $c['package_type_id'] > 0
+                            ? (int) $c['package_type_id']
+                            : null,
+                    ];
+                }
+                $componentsByKey[$k]['qte'] += $qte;
+                $componentsByKey[$k]['total_cost'] += $cost;
             }
         }
 
         $items = [];
-        $calculatedTotal = 0;
-        foreach ($defaultComps as $item) {
+        foreach ($componentsByKey as $item) {
             $item['qte'] = round($item['qte'], 3);
             $item['total_cost'] = round($item['total_cost'], 2);
-            $calculatedTotal += $item['total_cost'];
-            $items[] = $item;
+            if ($item['qte'] > 0 || $item['total_cost'] > 0) {
+                $items[] = $item;
+            }
         }
 
-        $grandTotal = max(round($calculatedTotal, 2), round($directSum, 2));
+        usort($items, function (array $a, array $b): int {
+            $costCmp = $b['total_cost'] <=> $a['total_cost'];
+            if ($costCmp !== 0) {
+                return $costCmp;
+            }
+            $qteCmp = $b['qte'] <=> $a['qte'];
+            if ($qteCmp !== 0) {
+                return $qteCmp;
+            }
+            return strcmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''));
+        });
+
+        $grandTotal = round($grandTotal, 2);
 
         return [
-            'total_cost' => $grandTotal,
-            'items'      => $items,
+            'total_cost'        => $grandTotal,
+            'grand_total'       => $grandTotal,
+            'items'             => $items,
+            'components'        => $items,
+            'total_boxes'       => round($totalBoxes, 2),
+            'productions_count' => $productionsCount,
+            'manual_count'      => $manualCount,
+            'auto_count'        => $autoCount,
+            'manual_total_cost' => round($manualTotalCost, 2),
+            'auto_total_cost'   => round($autoTotalCost, 2),
         ];
     }
 

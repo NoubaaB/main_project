@@ -492,6 +492,7 @@ class ImageExtractionSaveService
     private function saveProduction(User $user, array $formData): array
     {
         $details = $this->sanitizeDetails($formData['details'] ?? [], 'detail_production_category_id', false);
+        $packageDetails = $this->sanitizePackageDetails($formData['package_details'] ?? []);
 
         $payload = $this->filterNullOptional([
             'date' => $this->strOrNull($formData['date'] ?? null),
@@ -507,6 +508,7 @@ class ImageExtractionSaveService
             'production_tracking_number' => $this->stringArrayOrNull($formData['production_tracking_number'] ?? null),
             'tracking_onp_numbers' => $this->stringArrayOrNull($formData['tracking_onp_numbers'] ?? null),
             'details' => $details,
+            'package_details' => !empty($packageDetails) ? $packageDetails : null,
         ], ['date', 'production_category_id', 'details']);
 
         $json = $this->dispatchControllerStore(ProductionController::class, '/api/productions', $payload, $user);
@@ -868,6 +870,46 @@ class ImageExtractionSaveService
             }
 
             $clean[] = $item;
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Sanitize optional manual `package_details` rows on Production submissions.
+     *
+     * @param mixed $rawPackages
+     * @return array<int, array<string, mixed>>
+     */
+    private function sanitizePackageDetails(mixed $rawPackages): array
+    {
+        if (!is_array($rawPackages)) {
+            return [];
+        }
+
+        $clean = [];
+        foreach ($rawPackages as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $packageTypeId = $this->intOrNull($row['package_type_id'] ?? null);
+            $nbrBox = $this->numOrNull($row['nbr_box'] ?? null);
+            if ($packageTypeId === null || $nbrBox === null || $nbrBox <= 0) {
+                continue;
+            }
+
+            $rawMult = $row['multiplier'] ?? null;
+            $multiplier = ($rawMult !== null && $rawMult !== '' && is_numeric($rawMult) && (float) $rawMult > 0)
+                ? round((float) $rawMult, 4)
+                : 1.0;
+
+            $clean[] = [
+                'package_type_id' => $packageTypeId,
+                'nbr_box' => $nbrBox,
+                'multiplier' => $multiplier,
+                'warehouse_id' => $this->intOrNull($row['warehouse_id'] ?? null),
+                'notes' => $this->strOrNull($row['notes'] ?? null),
+            ];
         }
 
         return $clean;

@@ -1111,10 +1111,10 @@ it('3c. enforces PlafondService::checkClientPlafond (block vs warn+RISK_HIGH), C
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 4. Full Shipping Lifecycle, Lot selected_balance_id & Secondary Packaging Reversal
+// 4. Full Shipping Lifecycle, Lot selected_balance_id & Explicit PackageType Stock-Out Reversal
 // ─────────────────────────────────────────────────────────────────────────────
 
-it('4. executes full Shipping lifecycle (create -> update -> submit -> cancel) with primary selected_balance_id & secondary FIFO warehouse reversal, invoice locks, and prohibited ops block', function () {
+it('4. executes full Shipping lifecycle (create -> update -> submit -> cancel) with FishType & explicit PackageType stock_out reversal (zero implicit PackageTypeComponent deduction), invoice locks, and prohibited ops block', function () {
     config()->set('ai_mutations.enabled', true);
     config()->set('ai_mutations.execution_allowed', true);
     $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
@@ -1132,46 +1132,70 @@ it('4. executes full Shipping lifecycle (create -> update -> submit -> cancel) w
     $pkgBalance = $deps['componentPackageBalance'];
 
     // 4a. create_draft_shipping -> allow_invoice=false, invoice_id=null, shipping_truck synced,
-    //     primary WarehouseBalanceOperation (stock_out 100kg on selected_balance_id) AND secondary FIFO (5 boxes * 2 = 10 component units)
+    //     primary FishType WarehouseBalanceOperation (stock_out 100kg on selected_balance_id) AND
+    //     explicit PackageType stock_out detail (10 units on $pkgBalance). Even though a legacy
+    //     PackageTypeComponent link exists in DB, the FishType line MUST NOT implicitly deduct from $pkgBalance.
     $createFlow = spProposeConfirmExecute($this, [
         'action_name' => 'create_draft_shipping',
         'payload' => spValidShippingPayload($deps, [
             'direction' => 'local',
             'truck_ids' => [$deps['truckA']->id],
-            'details' => [[
-                'detail_shipping_category_id' => $deps['detailCategory']->id,
-                'stockable_type' => 'FishType',
-                'stockable_id' => $deps['frozenFishType']->id,
-                'weight' => 100.0,
-                'unit_price' => 20.0, // 2000 HT -> 2400 TTC (20%)
-                'package_type_id' => $deps['packageType']->id,
-                'nbr_box' => 5,
-                'warehouse_id' => $deps['companyWarehouse']->id,
-                'warehouse_operation' => 'stock_out',
-                'truck_id' => $deps['truckA']->id,
-                'selected_balance_id' => $lotBalance->id,
-            ]],
+            'details' => [
+                [
+                    'detail_shipping_category_id' => $deps['detailCategory']->id,
+                    'stockable_type' => 'FishType',
+                    'stockable_id' => $deps['frozenFishType']->id,
+                    'weight' => 100.0,
+                    'unit_price' => 20.0, // 2000 HT
+                    'package_type_id' => $deps['packageType']->id,
+                    'nbr_box' => 5,
+                    'warehouse_id' => $deps['companyWarehouse']->id,
+                    'warehouse_operation' => 'stock_out',
+                    'truck_id' => $deps['truckA']->id,
+                    'selected_balance_id' => $lotBalance->id,
+                ],
+                [
+                    'detail_shipping_category_id' => $deps['detailCategory']->id,
+                    'stockable_type' => 'PackageType',
+                    'stockable_id' => $deps['componentPackageType']->id,
+                    'weight' => 0.0,
+                    'unit_price' => 2.5, // 10 * 2.5 = 25 HT -> combined 2025 HT -> 2430 TTC (20%)
+                    'package_type_id' => $deps['componentPackageType']->id,
+                    'nbr_box' => 10,
+                    'warehouse_id' => $deps['companyWarehouse']->id,
+                    'warehouse_operation' => 'stock_out',
+                    'truck_id' => $deps['truckA']->id,
+                    'selected_balance_id' => $pkgBalance->id,
+                ],
+            ],
         ]),
     ]);
     $createFlow['execute']->assertStatus(200);
     $shipId = (int) $createFlow['execute']->json('execution_result.shipping_id');
     $shipping = Shipping::with(['detailShippings', 'trucks'])->findOrFail($shipId);
-    $oldDetailId = (int) $shipping->detailShippings->firstOrFail()->id;
+    $oldFishDetail = $shipping->detailShippings->first(fn ($d) => str_contains((string) $d->stockable_type, 'FishType'));
+    $oldPkgDetail = $shipping->detailShippings->first(fn ($d) => str_contains((string) $d->stockable_type, 'PackageType'));
+    expect($oldFishDetail)->not->toBeNull()
+        ->and($oldPkgDetail)->not->toBeNull();
+    $oldFishDetailId = (int) $oldFishDetail->id;
+    $oldPkgDetailId = (int) $oldPkgDetail->id;
 
     expect((bool) $shipping->allow_invoice)->toBeFalse()
         ->and($shipping->invoice_id)->toBeNull()
         ->and($shipping->trucks->pluck('id')->all())->toBe([$deps['truckA']->id])
         ->and((float) $shipping->total_weight)->toBe(100.0)
-        ->and((float) $shipping->total_price)->toBe(2000.0)
+        ->and((float) $shipping->total_price)->toBe(2025.0)
         ->and((float) $shipping->tva_rate)->toBe(20.0)
-        ->and((float) $shipping->tva_amount)->toBe(400.0)
-        ->and((float) $shipping->total_ttc)->toBe(2400.0)
+        ->and((float) $shipping->tva_amount)->toBe(405.0)
+        ->and((float) $shipping->total_ttc)->toBe(2430.0)
         ->and((float) $lotBalance->fresh()->remaining_weight)->toBe(400.0)
-        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $lotBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $oldDetailId)->sum('weight'))->toBe(100.0)
-        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $oldDetailId)->sum('package_count'))->toBe(10.0);
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $lotBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $oldFishDetailId)->sum('weight'))->toBe(100.0)
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $oldFishDetailId)->sum('package_count'))->toBe(0.0)
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $oldPkgDetailId)->sum('package_count'))->toBe(10.0)
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->sum('package_count'))->toBe(10.0);
 
-    // 4b. update_draft_shipping -> reverses old primary + secondary ops, updates trucks/direction/TVA/details,
-    //     applies new warehouse ops (150kg out, 8 boxes * 2 = 16 units), allow_invoice stays false
+    // 4b. update_draft_shipping -> reverses old FishType + explicit PackageType ops, updates trucks/direction/TVA/details,
+    //     applies new warehouse ops (150kg FishType out, 16 explicit PackageType units out), allow_invoice stays false
     $updateFlow = spProposeConfirmExecute($this, [
         'action_name' => 'update_draft_shipping',
         'payload' => [
@@ -1181,41 +1205,65 @@ it('4. executes full Shipping lifecycle (create -> update -> submit -> cancel) w
                 'tva_rate' => null,
                 'truck_ids' => [$deps['truckB']->id],
                 'description' => 'Updated export shipment',
-                'details' => [[
-                    'detail_shipping_category_id' => $deps['detailCategory']->id,
-                    'stockable_type' => 'FishType',
-                    'stockable_id' => $deps['frozenFishType']->id,
-                    'weight' => 150.0,
-                    'unit_price' => 22.0, // 3300 HT -> 3300 TTC (0% export)
-                    'package_type_id' => $deps['packageType']->id,
-                    'nbr_box' => 8,
-                    'warehouse_id' => $deps['companyWarehouse']->id,
-                    'warehouse_operation' => 'stock_out',
-                    'truck_id' => $deps['truckB']->id,
-                    'selected_balance_id' => $lotBalance->id,
-                ]],
+                'details' => [
+                    [
+                        'detail_shipping_category_id' => $deps['detailCategory']->id,
+                        'stockable_type' => 'FishType',
+                        'stockable_id' => $deps['frozenFishType']->id,
+                        'weight' => 150.0,
+                        'unit_price' => 22.0, // 3300 HT
+                        'package_type_id' => $deps['packageType']->id,
+                        'nbr_box' => 8,
+                        'warehouse_id' => $deps['companyWarehouse']->id,
+                        'warehouse_operation' => 'stock_out',
+                        'truck_id' => $deps['truckB']->id,
+                        'selected_balance_id' => $lotBalance->id,
+                    ],
+                    [
+                        'detail_shipping_category_id' => $deps['detailCategory']->id,
+                        'stockable_type' => 'PackageType',
+                        'stockable_id' => $deps['componentPackageType']->id,
+                        'weight' => 0.0,
+                        'unit_price' => 2.5, // 16 * 2.5 = 40 HT -> combined 3340 HT -> 3340 TTC (0% export)
+                        'package_type_id' => $deps['componentPackageType']->id,
+                        'nbr_box' => 16,
+                        'warehouse_id' => $deps['companyWarehouse']->id,
+                        'warehouse_operation' => 'stock_out',
+                        'truck_id' => $deps['truckB']->id,
+                        'selected_balance_id' => $pkgBalance->id,
+                    ],
+                ],
             ],
         ],
     ]);
     $updateFlow['execute']->assertStatus(200);
 
     $shipping = $shipping->fresh(['detailShippings', 'trucks']);
-    $newDetailId = (int) $shipping->detailShippings->firstOrFail()->id;
-    expect($newDetailId)->not->toBe($oldDetailId)
+    $newFishDetail = $shipping->detailShippings->first(fn ($d) => str_contains((string) $d->stockable_type, 'FishType'));
+    $newPkgDetail = $shipping->detailShippings->first(fn ($d) => str_contains((string) $d->stockable_type, 'PackageType'));
+    expect($newFishDetail)->not->toBeNull()
+        ->and($newPkgDetail)->not->toBeNull();
+    $newFishDetailId = (int) $newFishDetail->id;
+    $newPkgDetailId = (int) $newPkgDetail->id;
+
+    expect($newFishDetailId)->not->toBe($oldFishDetailId)
+        ->and($newPkgDetailId)->not->toBe($oldPkgDetailId)
         ->and((bool) $shipping->allow_invoice)->toBeFalse()
         ->and($shipping->invoice_id)->toBeNull()
         ->and($shipping->direction)->toBe('export')
         ->and($shipping->description)->toBe('Updated export shipment')
         ->and($shipping->trucks->pluck('id')->all())->toBe([$deps['truckB']->id])
         ->and((float) $shipping->total_weight)->toBe(150.0)
-        ->and((float) $shipping->total_price)->toBe(3300.0)
+        ->and((float) $shipping->total_price)->toBe(3340.0)
         ->and((float) $shipping->tva_rate)->toBe(0.0)
         ->and((float) $shipping->tva_amount)->toBe(0.0)
-        ->and((float) $shipping->total_ttc)->toBe(3300.0)
-        ->and(WarehouseBalanceOperation::where('source_type', 'DetailShipping')->where('source_id', $oldDetailId)->count())->toBe(0)
+        ->and((float) $shipping->total_ttc)->toBe(3340.0)
+        ->and(WarehouseBalanceOperation::where('source_type', 'DetailShipping')->whereIn('source_id', [$oldFishDetailId, $oldPkgDetailId])->count())->toBe(0)
         ->and((float) $lotBalance->fresh()->remaining_weight)->toBe(350.0)
-        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $lotBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $newDetailId)->sum('weight'))->toBe(150.0)
-        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $newDetailId)->sum('package_count'))->toBe(16.0);
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $lotBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $newFishDetailId)->sum('weight'))->toBe(150.0)
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $newFishDetailId)->sum('package_count'))->toBe(0.0)
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $newPkgDetailId)->sum('package_count'))->toBe(16.0)
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->sum('package_count'))->toBe(16.0);
 
     // 4c. submit_draft_shipping -> requires ai.mutations.high_impact + typed CONFIRM-XXXXXX, flips allow_invoice=true with 0 invoices/payments created
     $noHighImpact = spRoleUser('NoHighImpactShipSubmit', array_values(array_diff(spFullOperatorPermissions(), ['ai.mutations.high_impact'])));
@@ -1242,50 +1290,49 @@ it('4. executes full Shipping lifecycle (create -> update -> submit -> cancel) w
         ->and(SupplierPayment::count())->toBe(0);
 
     // 4d. cancel_draft_shipping -> requires ai.mutations.delete + ai.mutations.high_impact + typed challenge;
-    //     soft-deletes & reverses BOTH primary selected_balance_id op AND secondary packaging FIFO op restoring remaining_weight & package_count
-    $pkgBalance->update(['package_count' => 20]); // set exact 20 remaining cap (16 already used -> 4 left)
-    $isolatedPkgBalance = WarehouseBalance::create([
-        'warehouse_id' => $deps['companyWarehouse']->id,
-        'stockable_type' => 'PackageType',
-        'stockable_id' => $deps['componentPackageType']->id,
-        'warehouse_operation' => 'stock_in',
-        'date' => now()->toDateString(),
-        'total_weight' => 0,
-        'remaining_weight' => 0,
-        'package_count' => 10,
-        'package_type_id' => $deps['componentPackageType']->id,
-        'unit_price' => 2.5,
-        'total_price' => 25.0,
-        'is_finished' => false,
-    ]);
-    // Exhaust earlier pkgBalance on purpose? Easier: test exact restoration on both $lotBalance and $pkgBalance
-    $pkgBalance->update(['package_count' => 1000]);
-    $isolatedPkgBalance->delete();
-
+    //     soft-deletes & reverses BOTH primary FishType op AND explicit PackageType stock_out op restoring remaining_weight & package_count
     $weightBeforeCancel = (float) $lotBalance->fresh()->remaining_weight; // 350.0
     $pkgOutBeforeCancel = (float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->sum('package_count'); // 16.0
 
     $toCancelFlow = spProposeConfirmExecute($this, [
         'action_name' => 'create_draft_shipping',
         'payload' => spValidShippingPayload($deps, [
-            'details' => [[
-                'detail_shipping_category_id' => $deps['detailCategory']->id,
-                'stockable_type' => 'FishType',
-                'stockable_id' => $deps['frozenFishType']->id,
-                'weight' => 80.0,
-                'unit_price' => 25.0,
-                'package_type_id' => $deps['packageType']->id,
-                'nbr_box' => 4, // deducts 8 units from $pkgBalance
-                'warehouse_id' => $deps['companyWarehouse']->id,
-                'warehouse_operation' => 'stock_out',
-                'selected_balance_id' => $lotBalance->id,
-            ]],
+            'details' => [
+                [
+                    'detail_shipping_category_id' => $deps['detailCategory']->id,
+                    'stockable_type' => 'FishType',
+                    'stockable_id' => $deps['frozenFishType']->id,
+                    'weight' => 80.0,
+                    'unit_price' => 25.0,
+                    'package_type_id' => $deps['packageType']->id,
+                    'nbr_box' => 4,
+                    'warehouse_id' => $deps['companyWarehouse']->id,
+                    'warehouse_operation' => 'stock_out',
+                    'selected_balance_id' => $lotBalance->id,
+                ],
+                [
+                    'detail_shipping_category_id' => $deps['detailCategory']->id,
+                    'stockable_type' => 'PackageType',
+                    'stockable_id' => $deps['componentPackageType']->id,
+                    'weight' => 0.0,
+                    'unit_price' => 2.5,
+                    'package_type_id' => $deps['componentPackageType']->id,
+                    'nbr_box' => 8, // explicit PackageType stock_out of 8 units from $pkgBalance
+                    'warehouse_id' => $deps['companyWarehouse']->id,
+                    'warehouse_operation' => 'stock_out',
+                    'selected_balance_id' => $pkgBalance->id,
+                ],
+            ],
         ]),
     ]);
     $cancelShipId = (int) $toCancelFlow['execute']->json('execution_result.shipping_id');
-    $cancelDetailId = (int) DetailShipping::where('shipping_id', $cancelShipId)->firstOrFail()->id;
+    $cancelDetails = DetailShipping::where('shipping_id', $cancelShipId)->get();
+    $cancelFishDetailId = (int) $cancelDetails->first(fn ($d) => str_contains((string) $d->stockable_type, 'FishType'))->id;
+    $cancelPkgDetailId = (int) $cancelDetails->first(fn ($d) => str_contains((string) $d->stockable_type, 'PackageType'))->id;
 
     expect((float) $lotBalance->fresh()->remaining_weight)->toBe($weightBeforeCancel - 80.0)
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $cancelFishDetailId)->sum('package_count'))->toBe(0.0)
+        ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->where('source_type', 'DetailShipping')->where('source_id', $cancelPkgDetailId)->sum('package_count'))->toBe(8.0)
         ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->sum('package_count'))->toBe($pkgOutBeforeCancel + 8.0);
 
     $noDeletePerm = spRoleUser('NoAiDeleteShip', array_values(array_diff(spFullOperatorPermissions(), ['ai.mutations.delete'])));
@@ -1307,7 +1354,7 @@ it('4. executes full Shipping lifecycle (create -> update -> submit -> cancel) w
     $trashedShip = Shipping::withTrashed()->findOrFail($cancelShipId);
     expect(Shipping::find($cancelShipId))->toBeNull()
         ->and($trashedShip->deleted_at)->not->toBeNull()
-        ->and(WarehouseBalanceOperation::where('source_type', 'DetailShipping')->where('source_id', $cancelDetailId)->count())->toBe(0)
+        ->and(WarehouseBalanceOperation::where('source_type', 'DetailShipping')->whereIn('source_id', [$cancelFishDetailId, $cancelPkgDetailId])->count())->toBe(0)
         ->and((float) $lotBalance->fresh()->remaining_weight)->toBe($weightBeforeCancel)
         ->and((float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->sum('package_count'))->toBe($pkgOutBeforeCancel)
         ->and((float) $pkgBalance->fresh()->package_count - (float) WarehouseBalanceOperation::where('warehouse_balance_id', $pkgBalance->id)->sum('package_count'))->toBe(1000.0 - $pkgOutBeforeCancel)

@@ -63,6 +63,10 @@ class PackageSecondaryConfig extends Model
     {
         if (is_array($this->components) && count($this->components) > 0) {
             return array_map(function ($c) {
+                $packageTypeId = isset($c['package_type_id']) && is_numeric($c['package_type_id']) && (int) $c['package_type_id'] > 0
+                    ? (int) $c['package_type_id']
+                    : null;
+
                 return [
                     'key' => $c['key'] ?? ('comp_' . uniqid()),
                     'name' => $c['name'] ?? '',
@@ -70,17 +74,18 @@ class PackageSecondaryConfig extends Model
                     'qte' => (float) ($c['qte'] ?? 0),
                     'price' => (float) ($c['price'] ?? 0),
                     'is_custom' => (bool) ($c['is_custom'] ?? false),
+                    'package_type_id' => $packageTypeId,
                 ];
             }, $this->components);
         }
 
         return [
-            ['key' => 'caisses', 'name' => 'Caisses', 'unit' => 'U', 'qte' => (float) $this->caisses_qte, 'price' => (float) $this->caisses_price, 'is_custom' => false],
-            ['key' => 'cellophane', 'name' => 'Cellophane', 'unit' => 'Kg', 'qte' => (float) $this->cellophane_qte, 'price' => (float) $this->cellophane_price, 'is_custom' => false],
-            ['key' => 'plastique', 'name' => 'Plastique', 'unit' => 'Kg', 'qte' => (float) $this->plastique_qte, 'price' => (float) $this->plastique_price, 'is_custom' => false],
-            ['key' => 'strapex', 'name' => 'Strapex', 'unit' => 'm', 'qte' => (float) $this->strapex_qte, 'price' => (float) $this->strapex_price, 'is_custom' => false],
-            ['key' => 'palletes', 'name' => 'Palletes', 'unit' => 'U', 'qte' => (float) $this->palletes_qte, 'price' => (float) $this->palletes_price, 'is_custom' => false],
-            ['key' => 'scotch', 'name' => 'Scotch', 'unit' => 'Rouleau', 'qte' => (float) $this->scotch_qte, 'price' => (float) $this->scotch_price, 'is_custom' => false],
+            ['key' => 'caisses', 'name' => 'Caisses', 'unit' => 'U', 'qte' => (float) $this->caisses_qte, 'price' => (float) $this->caisses_price, 'is_custom' => false, 'package_type_id' => null],
+            ['key' => 'cellophane', 'name' => 'Cellophane', 'unit' => 'Kg', 'qte' => (float) $this->cellophane_qte, 'price' => (float) $this->cellophane_price, 'is_custom' => false, 'package_type_id' => null],
+            ['key' => 'plastique', 'name' => 'Plastique', 'unit' => 'Kg', 'qte' => (float) $this->plastique_qte, 'price' => (float) $this->plastique_price, 'is_custom' => false, 'package_type_id' => null],
+            ['key' => 'strapex', 'name' => 'Strapex', 'unit' => 'm', 'qte' => (float) $this->strapex_qte, 'price' => (float) $this->strapex_price, 'is_custom' => false, 'package_type_id' => null],
+            ['key' => 'palletes', 'name' => 'Palletes', 'unit' => 'U', 'qte' => (float) $this->palletes_qte, 'price' => (float) $this->palletes_price, 'is_custom' => false, 'package_type_id' => null],
+            ['key' => 'scotch', 'name' => 'Scotch', 'unit' => 'Rouleau', 'qte' => (float) $this->scotch_qte, 'price' => (float) $this->scotch_price, 'is_custom' => false, 'package_type_id' => null],
         ];
     }
 

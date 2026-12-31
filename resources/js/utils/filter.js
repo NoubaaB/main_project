@@ -252,6 +252,19 @@ export function filterWorkerFn(payload) {
     hasPackageTypes
   );
 
+  function parseJsonObjSafe(val) {
+    if (val && typeof val === 'object') return val;
+    if (typeof val === 'string' && val.trim() !== '') {
+      try {
+        const parsed = JSON.parse(val);
+        return parsed && typeof parsed === 'object' ? parsed : null;
+      } catch (e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
   if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) {
     const preservedEmptyProcOpts = [];
     selectedFishProcessTypes.forEach(function (selPid) {
@@ -266,6 +279,17 @@ export function filterWorkerFn(payload) {
     preservedEmptyProcOpts.sort(function (a, b) {
       return a.rawTitle.localeCompare(b.rawTitle);
     });
+
+    const emptySecStats = mType === 'production'
+      ? {
+          components: [],
+          grandTotal: 0,
+          totalBoxes: 0,
+          manualCount: 0,
+          autoCount: 0,
+          noneCount: 0,
+        }
+      : null;
 
     return {
       filteredIds: [],
@@ -295,7 +319,7 @@ export function filterWorkerFn(payload) {
       },
       categoryStats: [],
       chartBuckets: {},
-      secondaryPackagingStats: null,
+      secondaryPackagingStats: emptySecStats,
       filterOptions: {},
       filterOptionCounts: {},
       advFilterOptions: {
@@ -525,6 +549,11 @@ export function filterWorkerFn(payload) {
     if (key === '_invoice_state') {
       return item._invoice_state || '-';
     }
+    if (key === '_qc_status') {
+      return item._qc_status != null && String(item._qc_status).trim() !== ''
+        ? String(item._qc_status)
+        : '-';
+    }
     const v = item[key];
     return v == null ? '-' : String(v);
   }
@@ -608,6 +637,7 @@ export function filterWorkerFn(payload) {
       const ship = String(it._ship || (it.ship && (it.ship['name_' + lang] || it.ship.name)) || '').toLowerCase();
       const origin = String(it._origin || (it.origin && (it.origin['name_' + lang] || it.origin.name)) || '').toLowerCase();
       const fishery = String(it._fishery || (it.fishery && (it.fishery['name_' + lang] || it.fishery.name)) || '').toLowerCase();
+      const qc = String(it._qc_status || '').toLowerCase();
       return Boolean(
         cat.includes(q) ||
         date.includes(q) ||
@@ -616,7 +646,8 @@ export function filterWorkerFn(payload) {
         sup.includes(q) ||
         ship.includes(q) ||
         origin.includes(q) ||
-        fishery.includes(q)
+        fishery.includes(q) ||
+        qc.includes(q)
       );
     } else if (mType === 'production') {
       if (it.date && String(it.date).toLowerCase().includes(q)) return true;
@@ -632,6 +663,7 @@ export function filterWorkerFn(payload) {
       if (it.supplier && it.supplier.name && String(it.supplier.name).toLowerCase().includes(q)) return true;
       if (it.client && it.client.name && String(it.client.name).toLowerCase().includes(q)) return true;
       if (it._invoice_state && String(it._invoice_state).toLowerCase().includes(q)) return true;
+      if (it._qc_status && String(it._qc_status).toLowerCase().includes(q)) return true;
       return false;
     } else if (mType === 'shipping') {
       if (it.date && String(it.date).toLowerCase().includes(q)) return true;
@@ -647,6 +679,7 @@ export function filterWorkerFn(payload) {
       if (it.direction && String(it.direction).toLowerCase().includes(q)) return true;
       if (it._trucks && String(it._trucks).toLowerCase().includes(q)) return true;
       if (it._invoice_state && String(it._invoice_state).toLowerCase().includes(q)) return true;
+      if (it._qc_status && String(it._qc_status).toLowerCase().includes(q)) return true;
       return false;
     } else {
       for (let k = 0; k < allKeys.length; k++) {
@@ -879,7 +912,58 @@ export function filterWorkerFn(payload) {
   let detailMatchedCount = 0;
   let detailTotalCount = 0;
 
-  const secPackagingComps = payload.secondaryPackagingComps ? JSON.parse(JSON.stringify(payload.secondaryPackagingComps)) : null;
+  const secPkgCompMap = mType === 'production' ? {} : null;
+  let secPkgManualCount = 0;
+  let secPkgNoneCount = 0;
+  let secPkgTotalBoxes = 0;
+  let secPkgDirectCostSum = 0;
+
+  function resolveProductionSecPkgMode(prod, breakdown) {
+    if (!prod) return 'none';
+    if (Array.isArray(prod.detail_production_packages) && prod.detail_production_packages.length > 0) {
+      return 'manual';
+    }
+    if (prod.secondary_packaging_mode === 'manual') {
+      return 'manual';
+    }
+    if (breakdown && breakdown.mode === 'manual' && Array.isArray(breakdown.components) && breakdown.components.length > 0) {
+      return 'manual';
+    }
+    return 'none';
+  }
+
+  function addSecPkgComponent(key, name, unit, qte, totalCost, unitPrice, isCustom, packageTypeId) {
+    if (!secPkgCompMap || !key) return;
+    const safeQte = toSafeNum(qte);
+    const safeCost = toSafeNum(totalCost);
+    if (safeQte <= 0 && safeCost <= 0) return;
+    const resolvedUnit = unit || '';
+    if (!secPkgCompMap[key]) {
+      secPkgCompMap[key] = {
+        key: key,
+        name: name || key,
+        unit: resolvedUnit,
+        qte: 0,
+        total_cost: 0,
+        unit_price: toSafeNum(unitPrice),
+        is_custom: Boolean(isCustom),
+        package_type_id: packageTypeId != null ? toNumericId(packageTypeId) : null,
+      };
+    } else {
+      if (resolvedUnit && !secPkgCompMap[key].unit) secPkgCompMap[key].unit = resolvedUnit;
+      if (name && secPkgCompMap[key].name === key) secPkgCompMap[key].name = name;
+      if (packageTypeId != null && secPkgCompMap[key].package_type_id == null) {
+        secPkgCompMap[key].package_type_id = toNumericId(packageTypeId);
+      }
+    }
+    secPkgCompMap[key].qte += safeQte;
+    secPkgCompMap[key].total_cost += safeCost;
+    if (secPkgCompMap[key].qte > 0) {
+      secPkgCompMap[key].unit_price = secPkgCompMap[key].total_cost / secPkgCompMap[key].qte;
+    } else if (toSafeNum(unitPrice) > 0 && secPkgCompMap[key].unit_price === 0) {
+      secPkgCompMap[key].unit_price = toSafeNum(unitPrice);
+    }
+  }
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
@@ -952,6 +1036,14 @@ export function filterWorkerFn(payload) {
           dBoxes += db;
           dSecPackCost += dsc;
         }
+      }
+      // Manual secondary packaging productions store authoritative cost at production level
+      const isManualMode = mType === 'production' && (
+        item.secondary_packaging_mode === 'manual' ||
+        (Array.isArray(item.detail_production_packages) && item.detail_production_packages.length > 0)
+      );
+      if (mType === 'production' && (!isParentDetailNarrowed || isManualMode) && dSecPackCost === 0 && toSafeNum(item.total_secondary_packaging_cost) > 0) {
+        dSecPackCost = toSafeNum(item.total_secondary_packaging_cost);
       }
     }
 
@@ -1034,25 +1126,59 @@ export function filterWorkerFn(payload) {
         categoryStatsMap[catId].count++;
       }
 
-      if (secPackagingComps) {
-        const details = item.detail_productions || [];
-        for (let d = 0; d < details.length; d++) {
-          let sec = details[d].secondary_packaging_details;
-          if (typeof sec === 'string') {
-            try {
-              sec = JSON.parse(sec);
-            } catch (e) {
-              sec = null;
+      if (secPkgCompMap) {
+        const breakdown = parseJsonObjSafe(item.secondary_packaging_breakdown);
+        const mode = resolveProductionSecPkgMode(item, breakdown);
+        if (mode === 'manual') {
+          secPkgManualCount++;
+          const manualBreakdown =
+            breakdown &&
+            breakdown.mode !== 'automatic' &&
+            Array.isArray(breakdown.components) &&
+            breakdown.components.length > 0
+              ? breakdown
+              : null;
+          if (manualBreakdown) {
+            secPkgTotalBoxes += toSafeNum(manualBreakdown.nbr_box);
+            secPkgDirectCostSum += toSafeNum(
+              manualBreakdown.total_cost != null ? manualBreakdown.total_cost : item.total_secondary_packaging_cost
+            );
+            for (let cIdx = 0; cIdx < manualBreakdown.components.length; cIdx++) {
+              const c = manualBreakdown.components[cIdx];
+              if (!c) continue;
+              const k = c.key || c.name;
+              const q = toSafeNum(c.qte);
+              const up = toSafeNum(c.unit_price !== undefined ? c.unit_price : c.price);
+              const tc = (c.total_cost !== undefined && c.total_cost !== null) ? toSafeNum(c.total_cost) : (q * up);
+              addSecPkgComponent(k, c.name || k, c.unit || '', q, tc, up, c.is_custom, c.package_type_id);
             }
-          }
-          if (sec && typeof sec === 'object') {
-            for (const k in secPackagingComps) {
-              if (sec[k]) {
-                secPackagingComps[k].qte += Number(sec[k].qte || 0);
-                secPackagingComps[k].total_cost += Number(sec[k].total_cost || 0);
-              }
+          } else {
+            const pkgRows = Array.isArray(item.detail_production_packages) ? item.detail_production_packages : [];
+            for (let pIdx = 0; pIdx < pkgRows.length; pIdx++) {
+              const pr = pkgRows[pIdx];
+              if (!pr) continue;
+              const b = toSafeNum(pr.nbr_box);
+              const multRaw = toSafeNum(pr.multiplier);
+              const mult = multRaw > 0 ? multRaw : 1;
+              const qty = pr.consumed_quantity !== undefined && pr.consumed_quantity !== null
+                ? toSafeNum(pr.consumed_quantity)
+                : (b * mult);
+              secPkgTotalBoxes += b;
+              const pid = toNumericId(pr.package_type_id);
+              const pt = (pr.package_type && typeof pr.package_type === 'object')
+                ? pr.package_type
+                : (pid !== null ? ptLookup[pid] : null);
+              const pName = pt
+                ? (pt['name_' + lang] || pt.name || pt.name_fr || pt.name_en || ('#' + pid))
+                : ('#' + (pid !== null ? pid : pIdx));
+              const up = toSafeNum(pr.unit_price);
+              const tc = (pr.total_cost !== undefined && pr.total_cost !== null) ? toSafeNum(pr.total_cost) : (qty * up);
+              addSecPkgComponent('pkg_' + (pid !== null ? pid : pIdx), pName, 'pcs', qty, tc, up, true, pid);
             }
+            secPkgDirectCostSum += toSafeNum(item.total_secondary_packaging_cost);
           }
+        } else {
+          secPkgNoneCount++;
         }
       }
     } else if (mType === 'shipping') {
@@ -1380,6 +1506,47 @@ export function filterWorkerFn(payload) {
 
   const filteredDetailStatsByParent = hasDetailFilter ? detailStatsByParent : null;
 
+  let finalSecPkgStats = null;
+  if (secPkgCompMap) {
+    const rawList = Object.values(secPkgCompMap);
+    const finalizedComponents = [];
+    let calcTotal = 0;
+    for (let idx = 0; idx < rawList.length; idx++) {
+      const c = rawList[idx];
+      const qteR = Math.round(toSafeNum(c.qte) * 1000) / 1000;
+      const costR = round2(c.total_cost);
+      if (qteR <= 0 && costR <= 0) continue;
+      const upR = qteR > 0
+        ? Math.round((costR / qteR) * 10000) / 10000
+        : Math.round(toSafeNum(c.unit_price) * 10000) / 10000;
+      calcTotal += costR;
+      finalizedComponents.push({
+        key: c.key,
+        name: c.name || c.key,
+        unit: c.unit || '',
+        qte: qteR,
+        total_cost: costR,
+        unit_price: upR,
+        is_custom: Boolean(c.is_custom),
+        package_type_id: c.package_type_id != null ? c.package_type_id : null,
+      });
+    }
+    finalizedComponents.sort(function (a, b) {
+      if (b.total_cost !== a.total_cost) return b.total_cost - a.total_cost;
+      if (b.qte !== a.qte) return b.qte - a.qte;
+      return String(a.name || a.key || '').localeCompare(String(b.name || b.key || ''));
+    });
+    const grandTotal = Math.max(round2(calcTotal), round2(secPkgDirectCostSum));
+    finalSecPkgStats = {
+      components: finalizedComponents,
+      grandTotal: grandTotal,
+      totalBoxes: round2(secPkgTotalBoxes),
+      manualCount: secPkgManualCount,
+      autoCount: 0,
+      noneCount: secPkgNoneCount,
+    };
+  }
+
   return {
     filteredIds: filteredIds,
     hasDetailFilter: hasDetailFilter,
@@ -1408,7 +1575,7 @@ export function filterWorkerFn(payload) {
     },
     categoryStats: Object.values(categoryStatsMap),
     chartBuckets: chartBuckets,
-    secondaryPackagingStats: secPackagingComps,
+    secondaryPackagingStats: finalSecPkgStats,
     filterOptions: filterOptions,
     filterOptionCounts: filterOptionCounts,
     advFilterOptions: dynamicAdvOptionsResult,
@@ -1466,7 +1633,9 @@ export function extractColumnOptions(items, allKeys, cellTextFn) {
     const countMap = {};
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      const val = cellTextFn ? cellTextFn(key, it) : (it[key] != null ? String(it[key]) : '-');
+      const val = cellTextFn
+        ? cellTextFn(key, it)
+        : (it && it[key] != null && String(it[key]).trim() !== '' ? String(it[key]) : '-');
       if (val != null && val !== '' && val !== '-') {
         countMap[val] = (countMap[val] || 0) + 1;
       }
@@ -2841,6 +3010,7 @@ function _buildSyncDetailContext(options = {}) {
       const ship = String(it._ship || (it.ship && (it.ship['name_' + lang] || it.ship.name)) || '').toLowerCase();
       const origin = String(it._origin || (it.origin && (it.origin['name_' + lang] || it.origin.name)) || '').toLowerCase();
       const fishery = String(it._fishery || (it.fishery && (it.fishery['name_' + lang] || it.fishery.name)) || '').toLowerCase();
+      const qc = String(it._qc_status || '').toLowerCase();
       return Boolean(
         cat.includes(q) ||
         date.includes(q) ||
@@ -2849,7 +3019,8 @@ function _buildSyncDetailContext(options = {}) {
         sup.includes(q) ||
         ship.includes(q) ||
         origin.includes(q) ||
-        fishery.includes(q)
+        fishery.includes(q) ||
+        qc.includes(q)
       );
     } else if (mType === 'production') {
       if (it.date && String(it.date).toLowerCase().includes(q)) return true;
@@ -2865,6 +3036,7 @@ function _buildSyncDetailContext(options = {}) {
       if (it.supplier && it.supplier.name && String(it.supplier.name).toLowerCase().includes(q)) return true;
       if (it.client && it.client.name && String(it.client.name).toLowerCase().includes(q)) return true;
       if (it._invoice_state && String(it._invoice_state).toLowerCase().includes(q)) return true;
+      if (it._qc_status && String(it._qc_status).toLowerCase().includes(q)) return true;
       return false;
     } else if (mType === 'shipping') {
       if (it.date && String(it.date).toLowerCase().includes(q)) return true;
@@ -2880,6 +3052,7 @@ function _buildSyncDetailContext(options = {}) {
       if (it.direction && String(it.direction).toLowerCase().includes(q)) return true;
       if (it._trucks && String(it._trucks).toLowerCase().includes(q)) return true;
       if (it._invoice_state && String(it._invoice_state).toLowerCase().includes(q)) return true;
+      if (it._qc_status && String(it._qc_status).toLowerCase().includes(q)) return true;
       return false;
     }
     return false;
@@ -2955,6 +3128,13 @@ function _buildSyncDetailContext(options = {}) {
           dBoxes += db;
           dSecPackCost += dsc;
         }
+      }
+      const isManualMode = mType === 'production' && (
+        item.secondary_packaging_mode === 'manual' ||
+        (Array.isArray(item.detail_production_packages) && item.detail_production_packages.length > 0)
+      );
+      if (mType === 'production' && (!isDetailNarrowed || isManualMode) && dSecPackCost === 0 && toSafeNum(item.total_secondary_packaging_cost) > 0) {
+        dSecPackCost = toSafeNum(item.total_secondary_packaging_cost);
       }
     }
 

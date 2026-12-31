@@ -65,6 +65,7 @@ export const MODULE_DEFINITIONS = [
       { name: 'production_list', titleKey: 'production_list', fallbackTitle: 'Production List', icon: 'mdi-factory' },
       { name: 'add_production', titleKey: 'add_production', fallbackTitle: 'Add Production', icon: 'mdi-plus-circle-outline' },
       { name: 'charge_production_management', titleKey: 'charge_production_management', fallbackTitle: 'Linked Charges', icon: 'mdi-link-variant' },
+      { name: 'production_packaging_statistics', query: { tab: 'packaging_statistics' }, titleKey: 'production_packaging_statistics', fallbackTitle: 'Packaging Statistics', icon: 'mdi-chart-box-outline' },
       { name: 'edit_production', titleKey: 'edit_production', fallbackTitle: 'Edit Production', icon: 'mdi-pencil-outline', hiddenFromSiblings: true },
       { name: 'view_production', titleKey: 'view_production', fallbackTitle: 'View Production', icon: 'mdi-eye-outline', hiddenFromSiblings: true },
     ]
@@ -218,6 +219,24 @@ const WAREHOUSE_HUB_TAB_META = {
   },
 };
 
+const PRODUCTION_TAB_META = {
+  list: {
+    titleKey: 'production_list',
+    fallbackTitle: 'Production List',
+    icon: 'mdi-factory',
+  },
+  add: {
+    titleKey: 'add_production',
+    fallbackTitle: 'Add Production',
+    icon: 'mdi-plus-circle-outline',
+  },
+  packaging_statistics: {
+    titleKey: 'production_packaging_statistics',
+    fallbackTitle: 'Packaging Statistics',
+    icon: 'mdi-chart-box-outline',
+  },
+};
+
 const SUPPLIER_INVOICE_TAB_META = {
   payment_orders: {
     titleKey: 'nav_tab_payment_orders',
@@ -252,13 +271,8 @@ export const TAB_METADATA = {
     },
   },
   // 2. Production
-  production_list: {
-    add: {
-      titleKey: 'add_production',
-      fallbackTitle: 'Add Production',
-      icon: 'mdi-plus-circle-outline',
-    },
-  },
+  production_list: PRODUCTION_TAB_META,
+  production_packaging_statistics: PRODUCTION_TAB_META,
   // 3. Shippings
   list_shipping: {
     add: {

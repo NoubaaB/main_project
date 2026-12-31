@@ -5,7 +5,6 @@ namespace App\Services\Ai\Mutations;
 use App\Models\AiMutationProposal;
 use App\Models\Client;
 use App\Models\DetailProduction;
-use App\Models\DetailProductionCategory;
 use App\Models\Production;
 use App\Models\Supplier;
 use App\Models\User;
@@ -376,7 +375,9 @@ class ProductionProposalBuilder
         $stockImpact = $this->buildStockImpactFromDetails(
             $normalized['details'],
             $normalized['stock_out_requests'],
-            $header['reception_tracking_number'][0] ?? null
+            $header['reception_tracking_number'][0] ?? null,
+            null,
+            $normalized['package_details'] ?? []
         );
         $hasStockOut = $this->hasStockOutOperation($normalized['details']);
 
@@ -533,7 +534,9 @@ class ProductionProposalBuilder
         $stockImpact = $this->buildStockImpactFromDetails(
             $normalized['details'],
             $normalized['stock_out_requests'],
-            $header['reception_tracking_number'][0] ?? null
+            $header['reception_tracking_number'][0] ?? null,
+            null,
+            $normalized['package_details'] ?? []
         );
         $hasStockOut = $this->hasStockOutOperation($normalized['details']);
 
@@ -666,7 +669,10 @@ class ProductionProposalBuilder
             }
             return 0.0;
         }), 2);
-        $sumSecondaryCost = round((float) $activeDetails->sum('secondary_packaging_cost'), 2);
+        $hasManualPackages = $production->detailProductionPackages()->whereNull('deleted_at')->exists();
+        $sumSecondaryCost = $hasManualPackages
+            ? round((float) ($production->total_secondary_packaging_cost ?? 0), 2)
+            : 0.0;
 
         $equilibrium = $this->computeEquilibriumFromModel($production, $activeDetails);
 
@@ -798,10 +804,15 @@ class ProductionProposalBuilder
             ->orderBy('id')
             ->get();
 
+        $activePackages = $production->detailProductionPackages()
+            ->whereNull('deleted_at')
+            ->with(['packageType', 'warehouse'])
+            ->orderBy('id')
+            ->get();
+
         $warehouseOpsCount = $activeDetails->filter(static function (DetailProduction $dp): bool {
-            return (!empty($dp->warehouse_id) && !empty($dp->warehouse_operation))
-                || (!empty($dp->package_type_id) && (float) ($dp->nbr_box ?? 0) > 0);
-        })->count();
+            return !empty($dp->warehouse_id) && !empty($dp->warehouse_operation);
+        })->count() + $activePackages->count();
 
         $reason = $validated['reason'] ?? $validated['notes'] ?? null;
         $version = $this->domainService->computeProductionVersion($production);
@@ -848,7 +859,7 @@ class ProductionProposalBuilder
             null
         );
 
-        $stockImpact = $this->buildReversalStockImpact($activeDetails->all());
+        $stockImpact = $this->buildReversalStockImpact($activeDetails->all(), $activePackages->all());
         $aggregates = $this->buildAggregates(1, $activeDetails->count(), $totals, [
             'warehouse_operations_to_reverse' => $warehouseOpsCount,
         ]);
@@ -1204,7 +1215,8 @@ class ProductionProposalBuilder
                     $normalized['details'],
                     $normalized['stock_out_requests'],
                     $header['reception_tracking_number'][0] ?? null,
-                    $idx
+                    $idx,
+                    $normalized['package_details'] ?? []
                 );
                 foreach ($itemStockImpact as $impact) {
                     if (count($stockImpactPreview) >= 50) {
@@ -1395,6 +1407,19 @@ class ProductionProposalBuilder
                 $this->assertAllowlistedFields($detail, ProductionDomainService::DETAIL_ALLOWLIST, "{$detailPrefix}.{$idx}");
             }
         }
+
+        if (isset($payload['package_details']) && is_array($payload['package_details'])) {
+            $pkgPrefix = $prefix !== '' ? "{$prefix}.package_details" : 'package_details';
+            $pkgAllowlist = ['package_type_id', 'nbr_box', 'multiplier', 'warehouse_id', 'notes'];
+            foreach (array_values($payload['package_details']) as $idx => $pkg) {
+                if (!is_array($pkg)) {
+                    throw ValidationException::withMessages([
+                        "{$pkgPrefix}.{$idx}" => ['Each package detail line must be an object.'],
+                    ]);
+                }
+                $this->assertAllowlistedFields($pkg, $pkgAllowlist, "{$pkgPrefix}.{$idx}");
+            }
+        }
     }
 
     /**
@@ -1463,6 +1488,24 @@ class ProductionProposalBuilder
                     'truck_id' => $dp->truck_id !== null ? (int) $dp->truck_id : null,
                 ])
                 ->all();
+        }
+
+        if (!array_key_exists('package_details', $merged)) {
+            $existingPackages = $production->detailProductionPackages()
+                ->whereNull('deleted_at')
+                ->orderBy('id')
+                ->get();
+            if ($existingPackages->isNotEmpty()) {
+                $merged['package_details'] = $existingPackages
+                    ->map(static fn ($pkg): array => [
+                        'package_type_id' => (int) $pkg->package_type_id,
+                        'nbr_box' => $pkg->nbr_box !== null ? (float) $pkg->nbr_box : 0.0,
+                        'multiplier' => $pkg->multiplier !== null ? (float) $pkg->multiplier : 1.0,
+                        'warehouse_id' => $pkg->warehouse_id !== null ? (int) $pkg->warehouse_id : null,
+                        'notes' => $pkg->notes,
+                    ])
+                    ->all();
+            }
         }
 
         return $merged;
@@ -1631,34 +1674,34 @@ class ProductionProposalBuilder
     /**
      * @param array<int, array<string, mixed>> $details
      * @param array<int, array<string, mixed>> $stockOutRequests
+     * @param array<int, array<string, mixed>> $packageDetails
      * @return array<int, array<string, mixed>>
      */
     private function buildStockImpactFromDetails(
         array $details,
         array $stockOutRequests,
         ?string $lotNumber,
-        ?int $batchIndex = null
+        ?int $batchIndex = null,
+        array $packageDetails = []
     ): array {
         $stockOutByLine = [];
         foreach ($stockOutRequests as $req) {
             $stockOutByLine[(int) $req['line_index']] = $req;
         }
 
-        $warehouseIds = array_values(array_unique(array_filter(array_map(
-            static fn (array $d): ?int => isset($d['warehouse_id']) ? (int) $d['warehouse_id'] : null,
-            $details
+        $warehouseIds = array_values(array_unique(array_filter(array_merge(
+            array_map(
+                static fn (array $d): ?int => isset($d['warehouse_id']) ? (int) $d['warehouse_id'] : null,
+                $details
+            ),
+            array_map(
+                static fn (array $p): ?int => isset($p['warehouse_id']) ? (int) $p['warehouse_id'] : null,
+                $packageDetails
+            )
         ))));
         $warehouses = !empty($warehouseIds)
             ? Warehouse::query()->whereIn('id', $warehouseIds)->pluck('name', 'id')->all()
             : [];
-
-        $categoryIds = array_values(array_unique(array_filter(array_map(
-            static fn (array $d): ?int => isset($d['detail_production_category_id']) ? (int) $d['detail_production_category_id'] : null,
-            $details
-        ))));
-        $categories = !empty($categoryIds)
-            ? DetailProductionCategory::query()->whereIn('id', $categoryIds)->get()->keyBy('id')
-            : collect();
 
         $impact = [];
         foreach ($details as $idx => $d) {
@@ -1692,25 +1735,25 @@ class ProductionProposalBuilder
                 }
                 $impact[] = $entry;
             }
+        }
 
-            $cat = $categories->get($d['detail_production_category_id'] ?? null);
-            $allowsSecPkg = !$cat || $cat->allow_secondary_packaging || $cat->allow_package_type || $cat->allow_nbr_box;
-            if ($allowsSecPkg && !empty($d['package_type_id']) && (float) ($d['nbr_box'] ?? 0) > 0) {
-                $pkgEntry = [
-                    'line' => $idx + 1,
-                    'kind' => 'secondary_packaging_stock_out',
-                    'warehouse_id' => $whId ? (int) $whId : null,
-                    'warehouse_name' => $whId ? ($warehouses[(int) $whId] ?? null) : null,
-                    'warehouse_operation' => 'stock_out',
-                    'package_type_id' => (int) $d['package_type_id'],
-                    'nbr_box' => (float) $d['nbr_box'],
-                    'secondary_packaging_cost_mad' => (float) ($d['secondary_packaging_cost'] ?? 0),
-                ];
-                if ($batchIndex !== null) {
-                    $pkgEntry['batch_index'] = $batchIndex;
-                }
-                $impact[] = $pkgEntry;
+        foreach ($packageDetails as $pIdx => $pkg) {
+            $pWhId = isset($pkg['warehouse_id']) && $pkg['warehouse_id'] !== null ? (int) $pkg['warehouse_id'] : null;
+            $pkgEntry = [
+                'line' => $pIdx + 1,
+                'kind' => 'manual_packaging_stock_out',
+                'warehouse_id' => $pWhId,
+                'warehouse_name' => $pWhId ? ($warehouses[$pWhId] ?? null) : null,
+                'warehouse_operation' => 'stock_out',
+                'package_type_id' => (int) $pkg['package_type_id'],
+                'nbr_box' => (float) ($pkg['nbr_box'] ?? 0),
+                'multiplier' => (float) ($pkg['multiplier'] ?? 1),
+                'consumed_quantity' => (float) ($pkg['consumed_quantity'] ?? (($pkg['nbr_box'] ?? 0) * ($pkg['multiplier'] ?? 1))),
+            ];
+            if ($batchIndex !== null) {
+                $pkgEntry['batch_index'] = $batchIndex;
             }
+            $impact[] = $pkgEntry;
         }
 
         return $impact;
@@ -1718,9 +1761,10 @@ class ProductionProposalBuilder
 
     /**
      * @param array<int, DetailProduction> $models
+     * @param array<int, \App\Models\DetailProductionPackage> $packageModels
      * @return array<int, array<string, mixed>>
      */
-    private function buildReversalStockImpact(array $models): array
+    private function buildReversalStockImpact(array $models, array $packageModels = []): array
     {
         $impact = [];
         foreach (array_values($models) as $idx => $dp) {
@@ -1739,18 +1783,17 @@ class ProductionProposalBuilder
                     'package_count_delta' => $dp->warehouse_operation === 'stock_out' ? $nbrBox : -$nbrBox,
                 ];
             }
+        }
 
-            $cat = $dp->detailProductionCategory;
-            $allowsSecPkg = !$cat || $cat->allow_secondary_packaging || $cat->allow_package_type || $cat->allow_nbr_box;
-            if ($allowsSecPkg && $dp->package_type_id && (float) ($dp->nbr_box ?? 0) > 0) {
-                $impact[] = [
-                    'line' => $idx + 1,
-                    'kind' => 'secondary_packaging_reversal',
-                    'warehouse_id' => $dp->warehouse_id !== null ? (int) $dp->warehouse_id : null,
-                    'package_type_id' => (int) $dp->package_type_id,
-                    'nbr_box_restored' => round((float) $dp->nbr_box, 2),
-                ];
-            }
+        foreach (array_values($packageModels) as $pIdx => $pkg) {
+            $impact[] = [
+                'line' => $pIdx + 1,
+                'kind' => 'manual_packaging_reversal',
+                'warehouse_id' => $pkg->warehouse_id !== null ? (int) $pkg->warehouse_id : null,
+                'warehouse_name' => $pkg->warehouse?->name,
+                'package_type_id' => (int) $pkg->package_type_id,
+                'consumed_quantity_restored' => round((float) ($pkg->consumed_quantity ?? $pkg->nbr_box ?? 0), 2),
+            ];
         }
 
         return $impact;
@@ -1810,7 +1853,7 @@ class ProductionProposalBuilder
     {
         $header = $normalized['header'];
 
-        return [
+        $payload = [
             'currency' => 'MAD',
             'date' => $header['date'],
             'production_category_id' => $header['production_category_id'],
@@ -1826,6 +1869,12 @@ class ProductionProposalBuilder
             'client_id' => $header['client_id'],
             'details' => $normalized['details'],
         ];
+
+        if (!empty($normalized['package_details'])) {
+            $payload['package_details'] = $normalized['package_details'];
+        }
+
+        return $payload;
     }
 
     /**
